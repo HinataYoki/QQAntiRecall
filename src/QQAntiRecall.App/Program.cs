@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using System;
 
 namespace QQAntiRecall.App;
@@ -13,8 +13,16 @@ sealed class Program
     /// </summary>
     /// <param name="args">Command-line arguments forwarded to the desktop lifetime.</param>
     [STAThread]
-    public static void Main(string[] args) => BuildAvaloniaApp()
-        .StartWithClassicDesktopLifetime(args);
+    public static int Main(string[] args)
+    {
+        if (ProbeCommand.TryRun(args, out var exitCode))
+        {
+            return exitCode;
+        }
+
+        BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        return 0;
+    }
 
     /// <summary>
     /// Builds the platform-detected application configuration shared by runtime and designer hosts.
@@ -26,6 +34,6 @@ sealed class Program
 #if DEBUG
             .WithDeveloperTools()
 #endif
-            .WithInterFont()
+            .UseAntiRecallArc()
             .LogToTrace();
 }

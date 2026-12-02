@@ -13,6 +13,8 @@ internal static class QqntTestImage
     internal const int TextRawSize = 0x1000;
     internal const long PrologueVirtualAddress = 0x1100;
     internal const long AnchorVirtualAddress = 0x1400;
+    internal const long ModernSignatureVirtualAddress = 0x1600;
+    internal const long ModernBranchTargetVirtualAddress = 0x1B00;
 
     /// <summary>
     /// Creates a minimal PE image whose single .text section holds the verification prologue and one or
@@ -28,6 +30,45 @@ internal static class QqntTestImage
         bool skipPatched = false,
         bool withPrologue = true,
         int anchorCount = 1)
+    {
+        var image = CreateEmptyPe(withPrologue);
+        for (var index = 0; index < anchorCount; index++)
+        {
+            WriteAnchor(image, AnchorVirtualAddress + (index * 0x100), original, skipPatched, withPrologue);
+        }
+
+        return image;
+    }
+
+    /// <summary>
+    /// Creates a minimal PE image containing the QQ 9.9.38 near-branch integrity-check layout.
+    /// </summary>
+    /// <param name="original">Whether the near conditional branch is intact.</param>
+    /// <param name="withPrologue">Whether the call targets the known verification prologue.</param>
+    /// <param name="anchorCount">Number of complete signatures to emit; more than one is ambiguous.</param>
+    /// <returns>The image bytes.</returns>
+    internal static byte[] CreateModern(
+        bool original = true,
+        bool withPrologue = true,
+        int anchorCount = 1)
+    {
+        var image = CreateEmptyPe(withPrologue);
+        for (var index = 0; index < anchorCount; index++)
+        {
+            WriteModernSignature(
+                image,
+                ModernSignatureVirtualAddress + (index * 0x100),
+                original,
+                withPrologue);
+        }
+
+        return image;
+    }
+
+    /// <summary>
+    /// Creates the common PE headers and verification prologue.
+    /// </summary>
+    private static byte[] CreateEmptyPe(bool withPrologue)
     {
         var image = new byte[TextRawPointer + TextRawSize];
         image[0] = (byte)'M';
@@ -52,11 +93,6 @@ internal static class QqntTestImage
             Convert.FromHexString(
                 QqntIntegrityCatalog.ValidationFunctionPrologue.Replace(" ", string.Empty, StringComparison.Ordinal))
                 .CopyTo(image, (int)OffsetOf(PrologueVirtualAddress));
-        }
-
-        for (var index = 0; index < anchorCount; index++)
-        {
-            WriteAnchor(image, AnchorVirtualAddress + (index * 0x100), original, skipPatched, withPrologue);
         }
 
         return image;
@@ -108,5 +144,33 @@ internal static class QqntTestImage
         // The soft variant replaces the whole two-byte conditional jump with NOPs.
         image[anchorOffset + 19] = original ? (byte)0x74 : (byte)0x90;
         image[anchorOffset + 20] = original ? (byte)0x67 : (byte)0x90;
+    }
+
+    /// <summary>
+    /// Writes the QQ 9.9.38 call signature and near conditional branch.
+    /// </summary>
+    private static void WriteModernSignature(
+        byte[] image,
+        long virtualAddress,
+        bool original,
+        bool withPrologue)
+    {
+        var signatureOffset = (int)OffsetOf(virtualAddress);
+        image[signatureOffset] = 0x31;
+        image[signatureOffset + 1] = 0xC9;
+        image[signatureOffset + 2] = 0xE8;
+        var callSite = virtualAddress + 2;
+        var callRelative = withPrologue
+            ? (int)(PrologueVirtualAddress - (callSite + 5))
+            : 0x7FFF;
+        BinaryPrimitives.WriteInt32LittleEndian(image.AsSpan(signatureOffset + 3), callRelative);
+        image[signatureOffset + 7] = 0x84;
+        image[signatureOffset + 8] = 0xC0;
+        image[signatureOffset + 9] = original ? (byte)0x0F : (byte)0x90;
+        image[signatureOffset + 10] = original ? (byte)0x85 : (byte)0xE9;
+        var branchNextInstruction = virtualAddress + 15;
+        BinaryPrimitives.WriteInt32LittleEndian(
+            image.AsSpan(signatureOffset + 11),
+            (int)(ModernBranchTargetVirtualAddress - branchNextInstruction));
     }
 }

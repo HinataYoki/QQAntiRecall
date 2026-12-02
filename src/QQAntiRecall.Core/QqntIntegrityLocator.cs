@@ -10,7 +10,8 @@ internal sealed record QqntIntegritySite(
     long SkipVirtualAddress,
     long JumpFileOffset,
     long JumpVirtualAddress,
-    QqntIntegrityByteState State);
+    QqntIntegrityByteState State,
+    QqntIntegrityLayout Layout);
 
 /// <summary>
 /// Finds the delayed integrity-check site without relying on version-specific hard-coded offsets.
@@ -51,8 +52,9 @@ internal static class QqntIntegrityLocator
         site = null;
         failure = string.Empty;
         PeImageLayout layout = PeImageLayout.Read(stream);
-        var candidates = new List<(long Offset, QqntIntegrityByteState State)>();
-        foreach (var offset in FindAnchorOffsets(stream))
+        var candidates = new List<(long SignatureOffset, QqntIntegrityLayout Layout, QqntIntegrityByteState State)>();
+
+        foreach (var offset in FindPatternOffsets(stream, QqntIntegrityCatalog.AnchorBytes))
         {
             var window = ReadAt(stream, offset, QqntIntegrityCatalog.WindowLength);
             if (!QqntIntegrityCatalog.IsPlausibleCandidate(window))
@@ -67,13 +69,27 @@ internal static class QqntIntegrityLocator
             }
 
             if (state != QqntIntegrityByteState.SkipPatched
-                && !CallTargetsValidationFunction(stream, layout, offset))
+                && !CallTargetsValidationFunction(
+                    stream,
+                    layout,
+                    offset + QqntIntegrityCatalog.AnchorCallRelativeOffset))
             {
                 continue;
             }
 
-            candidates.Add((offset, state));
+            candidates.Add((offset, QqntIntegrityLayout.Legacy, state));
         }
+
+        AddModernCandidates(
+            stream,
+            layout,
+            QqntIntegrityCatalog.ModernOriginalBytes,
+            candidates);
+        AddModernCandidates(
+            stream,
+            layout,
+            QqntIntegrityCatalog.ModernPatchedBytes,
+            candidates);
 
         if (candidates.Count == 0)
         {
@@ -83,14 +99,22 @@ internal static class QqntIntegrityLocator
 
         if (candidates.Count > 1)
         {
-            var described = string.Join(", ", candidates.Select(candidate => $"0x{candidate.Offset:X}"));
+            var described = string.Join(
+                ", ",
+                candidates
+                    .OrderBy(candidate => candidate.SignatureOffset)
+                    .Select(candidate => $"0x{candidate.SignatureOffset:X}"));
             failure = $"{{file}} 中命中了 {candidates.Count} 处候选校验点（{described}），无法唯一定位。";
             return false;
         }
 
-        var (anchorOffset, detectedState) = candidates[0];
-        var skipOffset = anchorOffset + QqntIntegrityCatalog.AnchorSkipOffset;
-        var jumpOffset = anchorOffset + QqntIntegrityCatalog.AnchorJumpOffset;
+        var match = candidates[0];
+        var skipOffset = match.SignatureOffset + (match.Layout == QqntIntegrityLayout.Modern
+            ? QqntIntegrityCatalog.ModernCallOffset
+            : QqntIntegrityCatalog.AnchorSkipOffset);
+        var jumpOffset = match.SignatureOffset + (match.Layout == QqntIntegrityLayout.Modern
+            ? QqntIntegrityCatalog.ModernBranchOffset
+            : QqntIntegrityCatalog.AnchorJumpOffset);
         var skipVirtualAddress = layout.ToVirtualAddress(skipOffset);
         var jumpVirtualAddress = layout.ToVirtualAddress(jumpOffset);
         if (skipVirtualAddress is null || jumpVirtualAddress is null)
@@ -104,20 +128,49 @@ internal static class QqntIntegrityLocator
             skipVirtualAddress.Value,
             jumpOffset,
             jumpVirtualAddress.Value,
-            detectedState);
+            match.State,
+            match.Layout);
         return true;
     }
 
     /// <summary>
-    /// Confirms that the call at the candidate site reaches the shared verification function.
+    /// Adds every modern-layout signature whose call and branch targets remain structurally valid.
     /// </summary>
-    /// <param name="stream">Image stream.</param>
-    /// <param name="layout">Parsed section table.</param>
-    /// <param name="anchorOffset">File offset of the anchor.</param>
-    /// <returns><see langword="true"/> when the relocated call target starts with the known prologue.</returns>
-    private static bool CallTargetsValidationFunction(Stream stream, PeImageLayout layout, long anchorOffset)
+    private static void AddModernCandidates(
+        Stream stream,
+        PeImageLayout layout,
+        byte?[] pattern,
+        ICollection<(long SignatureOffset, QqntIntegrityLayout Layout, QqntIntegrityByteState State)> candidates)
     {
-        var callOperandOffset = anchorOffset + QqntIntegrityCatalog.AnchorCallRelativeOffset;
+        foreach (var offset in FindPatternOffsets(stream, pattern))
+        {
+            var window = ReadAt(stream, offset, QqntIntegrityCatalog.ModernWindowLength);
+            var state = QqntIntegrityCatalog.ClassifyModernBytes(window);
+            if (state == QqntIntegrityByteState.Unknown
+                || !CallTargetsValidationFunction(
+                    stream,
+                    layout,
+                    offset + QqntIntegrityCatalog.ModernCallRelativeOffset)
+                || !BranchTargetStaysInsideImage(
+                    stream,
+                    layout,
+                    offset + QqntIntegrityCatalog.ModernBranchOffset))
+            {
+                continue;
+            }
+
+            candidates.Add((offset, QqntIntegrityLayout.Modern, state));
+        }
+    }
+
+    /// <summary>
+    /// Confirms that the call whose rel32 starts at the supplied file offset reaches the shared verifier.
+    /// </summary>
+    private static bool CallTargetsValidationFunction(
+        Stream stream,
+        PeImageLayout layout,
+        long callOperandOffset)
+    {
         var nextInstruction = layout.ToVirtualAddress(callOperandOffset + 4);
         if (nextInstruction is null)
         {
@@ -138,14 +191,30 @@ internal static class QqntIntegrityLocator
     }
 
     /// <summary>
-    /// Scans the image in bounded chunks and reports every anchor start offset exactly once.
+    /// Rejects a modern candidate whose long jump points outside a mapped image section.
     /// </summary>
-    /// <param name="stream">Image stream positioned anywhere.</param>
-    /// <returns>Absolute file offsets of anchor candidates.</returns>
-    private static List<long> FindAnchorOffsets(Stream stream)
+    private static bool BranchTargetStaysInsideImage(
+        Stream stream,
+        PeImageLayout layout,
+        long branchOffset)
     {
-        byte?[] anchor = QqntIntegrityCatalog.AnchorBytes;
-        var overlap = anchor.Length - 1;
+        var nextInstruction = layout.ToVirtualAddress(branchOffset + 6);
+        if (nextInstruction is null)
+        {
+            return false;
+        }
+
+        var relative = BinaryPrimitives.ReadInt32LittleEndian(ReadAt(stream, branchOffset + 2, 4));
+        var targetOffset = layout.ToFileOffset(nextInstruction.Value + relative);
+        return targetOffset is >= 0 && targetOffset < stream.Length;
+    }
+
+    /// <summary>
+    /// Scans the image in bounded chunks and reports every pattern start exactly once.
+    /// </summary>
+    private static List<long> FindPatternOffsets(Stream stream, byte?[] pattern)
+    {
+        var overlap = pattern.Length - 1;
         var matches = new List<long>();
         var buffer = new byte[ChunkSize + overlap];
         var length = stream.Length;
@@ -158,9 +227,9 @@ internal static class QqntIntegrityLocator
             stream.ReadExactly(buffer.AsSpan(carried, wanted));
             var filled = carried + wanted;
 
-            // The carried prefix is shorter than the anchor, so a match can never sit entirely inside
+            // The carried prefix is shorter than the pattern, so a match can never sit entirely inside
             // it: nothing is reported twice and nothing is dropped at a chunk boundary.
-            foreach (var match in WildcardPattern.FindAll(buffer.AsSpan(0, filled), anchor))
+            foreach (var match in WildcardPattern.FindAll(buffer.AsSpan(0, filled), pattern))
             {
                 matches.Add(position - carried + match);
             }
@@ -176,10 +245,6 @@ internal static class QqntIntegrityLocator
     /// <summary>
     /// Reads exactly the requested bytes from an absolute file offset.
     /// </summary>
-    /// <param name="stream">Image stream.</param>
-    /// <param name="offset">Absolute offset.</param>
-    /// <param name="count">Number of bytes to read.</param>
-    /// <returns>The requested bytes.</returns>
     private static byte[] ReadAt(Stream stream, long offset, int count)
     {
         var buffer = new byte[count];

@@ -1,13 +1,18 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>QQAntiRecall</AssemblyName>
-    <Version>0.0.4</Version>
+    <Version>0.0.5-pre</Version>
     <Product>QQAntiRecall</Product>
     <Nullable>enable</Nullable>
     <ApplicationIcon>Assets\avalonia-logo.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <UseOptimizedPublish>false</UseOptimizedPublish>
+    <TKCodeArcVersion>1.3.2-preview.6</TKCodeArcVersion>
+    <TKCodeArcRepository Condition="'$(TKCodeArcRepository)' == ''">$(MSBuildProjectDirectory)\..\..\..\TKCode.Arc</TKCodeArcRepository>
+    <UseTKCodeArcSource Condition="'$(UseTKCodeArcSource)' == '' and Exists('$(TKCodeArcRepository)\src\TKCode.Arc\TKCode.Arc.csproj')">true</UseTKCodeArcSource>
+    <UseTKCodeArcSource Condition="'$(UseTKCodeArcSource)' == ''">false</UseTKCodeArcSource>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Release' and '$(RuntimeIdentifier)' == 'win-x64'">
@@ -30,29 +35,49 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Avalonia" Version="12.1.0" />
-    <PackageReference Include="Avalonia.Desktop" Version="12.1.0" />
-    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.0" />
-    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.0" />
+    <PackageReference Include="Avalonia" Version="12.2.0" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.0" />
     <PackageReference Include="AvaloniaUI.DiagnosticsSupport" Version="2.2.3">
       <IncludeAssets Condition="'$(Configuration)' != 'Debug'">None</IncludeAssets>
       <PrivateAssets Condition="'$(Configuration)' != 'Debug'">All</PrivateAssets>
     </PackageReference>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-    <PackageReference Include="Lucide.Avalonia" Version="0.2.14" />
   </ItemGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(UseTKCodeArcSource)' == 'true'">
+    <ProjectReference Include="$(TKCodeArcRepository)\src\TKCode.Arc\TKCode.Arc.csproj" />
+    <ProjectReference Include="$(TKCodeArcRepository)\src\TKCode.Arc.Fonts\TKCode.Arc.Fonts.csproj" />
+    <ProjectReference Include="$(TKCodeArcRepository)\src\TKCode.Arc.Icons.Lucide\TKCode.Arc.Icons.Lucide.csproj" />
+    <ProjectReference Include="$(TKCodeArcRepository)\src\TKCode.Arc.Icons.Lucide.Generators\TKCode.Arc.Icons.Lucide.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all" />
     <ProjectReference Include="..\QQAntiRecall.Core\QQAntiRecall.Core.csproj" />
   </ItemGroup>
 
-  <!-- SkiaSharp ships native PDBs as runtime assets; release users do not need them. -->
+  <ItemGroup Condition="'$(UseTKCodeArcSource)' != 'true'">
+    <PackageReference Include="TKCode.Arc" Version="$(TKCodeArcVersion)" />
+    <PackageReference Include="TKCode.Arc.Fonts" Version="$(TKCodeArcVersion)" />
+    <PackageReference Include="TKCode.Arc.Icons.Lucide" Version="$(TKCodeArcVersion)" />
+    <ProjectReference Include="..\QQAntiRecall.Core\QQAntiRecall.Core.csproj" />
+  </ItemGroup>
+
+  <Import Project="$(TKCodeArcRepository)\src\TKCode.Arc.Icons.Lucide\buildTransitive\TKCode.Arc.Icons.Lucide.targets"
+          Condition="'$(UseTKCodeArcSource)' == 'true'" />
+
+  <ItemGroup>
+    <LucideIcon Include="FileCheck;FileSearch;FolderOpen;HardDrive;MonitorCog;PackageSearch;Play;Power;RefreshCw;RotateCcw;ShieldCheck;ShieldOff;Trash2" />
+  </ItemGroup>
+
+  <!-- Keep package symbols and XML documentation out of the single-file bundle. -->
   <Target Name="ExcludeSymbolsFromSingleFilePublish"
-          AfterTargets="ComputeFilesToPublish"
+          BeforeTargets="GenerateSingleFileBundle"
           Condition="'$(PublishSingleFile)' == 'true'">
     <ItemGroup>
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
-                             Condition="'%(ResolvedFileToPublish.Extension)' == '.pdb'" />
+                             Condition="'%(Extension)' == '.pdb'" />
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="'%(Extension)' == '.xml'" />
     </ItemGroup>
   </Target>
 </Project>

@@ -2,6 +2,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+        xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
         xmlns:vm="using:QQAntiRecall.App.ViewModels"
         x:Class="QQAntiRecall.App.Views.MainWindow"
         x:DataType="vm:MainViewModel"
@@ -16,656 +18,625 @@
         MinWidth="760"
         MinHeight="620"
         WindowStartupLocation="CenterScreen">
-    <Grid RowDefinitions="64,*">
-        <Border Grid.Row="0" Classes="app-header">
-            <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+    <Window.Styles>
+        <StyleInclude Source="avares://QQAntiRecall/Styles/MainWindowStyles.axaml" />
+    </Window.Styles>
+
+    <Grid RowDefinitions="60,*,Auto"
+          Background="{DynamicResource WorkbenchCanvasBrush}">
+        <Border x:Name="AppHeader"
+                Grid.Row="0"
+                Classes="app-header"
+                Padding="28,0"
+                Background="{DynamicResource WorkbenchHeaderBrush}"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                BorderThickness="0,0,0,1">
+            <Grid ColumnDefinitions="*,Auto"
+                  ColumnSpacing="18">
                 <StackPanel Grid.Column="0"
                             Orientation="Horizontal"
-                            Spacing="{StaticResource Space3}">
-                    <Border Width="36"
-                            Height="36"
-                            CornerRadius="{StaticResource RadiusLg}"
-                            Background="{DynamicResource AccentBrush}"
-                            BoxShadow="{DynamicResource ShadowSm}">
-                        <LucideIcon Kind="ShieldCheck"
-                                    Size="{StaticResource IconSizeLg}"
-                                    StrokeWidth="2"
-                                    Foreground="{DynamicResource TextOnAccentBrush}"
-                                    HorizontalAlignment="Center"
-                                    VerticalAlignment="Center"
-                                    AutomationProperties.AccessibilityView="Raw" />
+                            Spacing="10"
+                            VerticalAlignment="Center">
+                    <Border Width="32"
+                            Height="32"
+                            CornerRadius="10"
+                            Background="{arc:ArcDesignTokenResource Accent}">
+                        <lucide:LucideIcon Kind="ShieldCheck"
+                                           Size="17"
+                                           StrokeThickness="1.9"
+                                           Foreground="{arc:ArcDesignTokenResource AccentForeground}"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
+                                           AutomationProperties.AccessibilityView="Raw" />
                     </Border>
-                    <StackPanel VerticalAlignment="Center" Spacing="{StaticResource Space1}">
-                        <TextBlock Classes="h1" Text="QQ 防撤回" />
-                        <TextBlock Classes="muted" Text="QQ NT 补丁管理" />
-                    </StackPanel>
+                    <TextBlock Text="QQ 防撤回"
+                               FontSize="{arc:ArcDesignTokenResource TypeLG}"
+                               FontWeight="{arc:ArcDesignTokenResource WeightMedium}"
+                               Foreground="{arc:ArcDesignTokenResource Foreground}"
+                               VerticalAlignment="Center" />
                 </StackPanel>
 
                 <StackPanel Grid.Column="1"
                             Orientation="Horizontal"
-                            Spacing="{StaticResource Space2}"
+                            Spacing="8"
                             VerticalAlignment="Center">
-                    <LucideIcon Kind="MonitorCog"
-                                Foreground="{DynamicResource AccentBrush}"
-                                AutomationProperties.AccessibilityView="Raw" />
-                    <TextBlock Text="{Binding PlatformLabel}"
-                               FontSize="{StaticResource FontSizeSm}"
-                               FontWeight="SemiBold"
-                               VerticalAlignment="Center" />
+                    <Border Classes="process-state"
+                            Classes.running="{Binding IsQqRunning}"
+                            VerticalAlignment="Center"
+                            ToolTip.Tip="QQ 进程状态"
+                            AutomationProperties.Name="QQ 进程状态">
+                        <StackPanel Orientation="Horizontal"
+                                    Spacing="6">
+                            <Border Classes="status-dot"
+                                    Classes.warning="{Binding IsQqRunning}"
+                                    VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding QqProcessStatus, StringFormat='QQ {0}'}"
+                                       FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                       FontWeight="{arc:ArcDesignTokenResource WeightMedium}"
+                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                        </StackPanel>
+                    </Border>
+                    <arc:Button x:Name="ScanButton"
+                                Variant="Ghost"
+                                Size="Small"
+                                Command="{Binding ScanCommand}"
+                                ToolTip.Tip="重新检查 QQ 版本、补丁和自检状态"
+                                AutomationProperties.Name="重新扫描 QQ 状态"
+                                AutomationProperties.AutomationId="target.scan">
+                        <StackPanel Orientation="Horizontal"
+                                    Spacing="5">
+                            <lucide:LucideIcon Kind="RefreshCw"
+                                               Size="14"
+                                               AutomationProperties.AccessibilityView="Raw" />
+                            <TextBlock Text="扫描" />
+                        </StackPanel>
+                    </arc:Button>
                 </StackPanel>
             </Grid>
         </Border>
 
-        <Grid Grid.Row="1" ColumnDefinitions="Auto,*">
-            <Border x:Name="StatusRail"
-                    Grid.Column="0"
-                    Classes="status-rail">
-                <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
-                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
-                        <TextBlock Classes="label"
-                                   Text="环境状态"
+        <ScrollViewer x:Name="WorkbenchScroll"
+                      Grid.Row="1"
+                      HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Auto">
+            <Grid x:Name="WorkspaceGrid"
+                  MaxWidth="860"
+                  Margin="32,26,32,36"
+                  HorizontalAlignment="Stretch"
+                  VerticalAlignment="Top">
+                <StackPanel>
+                    <Grid ColumnDefinitions="Auto,*,Auto"
+                          ColumnSpacing="8">
+                        <Border x:Name="StatusSignal"
+                                Classes="status-dot"
+                                Classes.success="{Binding IsStatusSuccess}"
+                                Classes.warning="{Binding IsStatusWarning}"
+                                Classes.error="{Binding IsStatusError}"
+                                VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1"
+                                   Classes="eyebrow"
+                                   Text="当前状态"
                                    VerticalAlignment="Center" />
-                        <Button x:Name="ScanButton"
-                                Grid.Column="1"
-                                Classes="secondary icon"
-                                Command="{Binding ScanCommand}"
-                                ToolTip.Tip="重新扫描 QQ 状态"
-                                AutomationProperties.Name="重新扫描 QQ 版本"
-                                AutomationProperties.AutomationId="target.scan">
-                            <LucideIcon Kind="RefreshCw"
+                        <arc:ArcSpinner Grid.Column="2"
+                                        Width="14"
+                                        Height="14"
+                                        IsVisible="{Binding IsBusy}"
+                                        Foreground="{arc:ArcDesignTokenResource Accent}"
+                                        VerticalAlignment="Center"
                                         AutomationProperties.AccessibilityView="Raw" />
-                        </Button>
                     </Grid>
 
-                    <StackPanel Grid.Row="1"
-                                Margin="{StaticResource RailSectionMargin}"
-                                Spacing="{StaticResource Space5}">
-                        <Grid ColumnDefinitions="32,*" ColumnSpacing="{StaticResource Space3}">
-                            <Border Classes="rail-icon"
-                                    Classes.warning="{Binding IsQqRunning}">
-                                <LucideIcon Kind="MonitorCog"
-                                            HorizontalAlignment="Center"
-                                            VerticalAlignment="Center"
-                                            AutomationProperties.AccessibilityView="Raw" />
-                            </Border>
-                            <StackPanel Grid.Column="1" Spacing="{StaticResource Space1}">
-                                <TextBlock Classes="muted" Text="QQ 进程" />
-                                <TextBlock Classes="rail-value"
-                                           Classes.warning="{Binding IsQqRunning}"
-                                           Text="{Binding QqProcessStatus}"
-                                           AutomationProperties.LiveSetting="Polite" />
-                            </StackPanel>
-                        </Grid>
+                    <TextBlock x:Name="StatusTitleText"
+                               Margin="0,8,0,0"
+                               Classes="hero-title"
+                               Text="{Binding StatusTitle}"
+                               AutomationProperties.LiveSetting="Polite"
+                               AutomationProperties.AutomationId="status.title" />
+                    <TextBlock Margin="0,6,0,0"
+                               MaxWidth="680"
+                               Classes="hero-detail"
+                               Text="{Binding StatusDetail}"
+                               AutomationProperties.LiveSetting="Polite" />
 
-                        <Grid ColumnDefinitions="32,*" ColumnSpacing="{StaticResource Space3}">
-                            <Border Classes="rail-icon"
-                                    Classes.success="{Binding IsStatusSuccess}"
-                                    Classes.warning="{Binding IsStatusWarning}"
-                                    Classes.error="{Binding IsStatusError}">
-                                <LucideIcon Kind="ShieldCheck"
-                                            HorizontalAlignment="Center"
-                                            VerticalAlignment="Center"
-                                            AutomationProperties.AccessibilityView="Raw" />
-                            </Border>
-                            <StackPanel Grid.Column="1" Spacing="{StaticResource Space1}">
-                                <TextBlock Classes="muted" Text="补丁状态" />
-                                <TextBlock Classes="rail-value"
-                                           Classes.success="{Binding IsStatusSuccess}"
-                                           Classes.warning="{Binding IsStatusWarning}"
-                                           Classes.error="{Binding IsStatusError}"
-                                           Text="{Binding StatusTitle}" />
-                            </StackPanel>
-                        </Grid>
-
-                        <Grid ColumnDefinitions="32,*" ColumnSpacing="{StaticResource Space3}">
-                            <Border Classes="rail-icon">
-                                <LucideIcon Kind="PackageSearch"
-                                            HorizontalAlignment="Center"
-                                            VerticalAlignment="Center"
-                                            AutomationProperties.AccessibilityView="Raw" />
-                            </Border>
-                            <StackPanel Grid.Column="1" Spacing="{StaticResource Space1}">
-                                <TextBlock Classes="muted" Text="QQ 版本" />
-                                <TextBlock Classes="rail-value" Text="{Binding VersionStatus}" />
-                            </StackPanel>
-                        </Grid>
-
-                        <Grid ColumnDefinitions="32,*" ColumnSpacing="{StaticResource Space3}">
-                            <Border Classes="rail-icon">
-                                <LucideIcon Kind="ArchiveRestore"
-                                            HorizontalAlignment="Center"
-                                            VerticalAlignment="Center"
-                                            AutomationProperties.AccessibilityView="Raw" />
-                            </Border>
-                            <StackPanel Grid.Column="1" Spacing="{StaticResource Space1}">
-                                <TextBlock Classes="muted" Text="本地备份" />
-                                <TextBlock Classes="rail-value" Text="{Binding BackupStatus}" />
-                            </StackPanel>
-                        </Grid>
-
-                        <Grid ColumnDefinitions="32,*" ColumnSpacing="{StaticResource Space3}">
-                            <Border Classes="rail-icon"
-                                    Classes.success="{Binding IsIntegritySuccess}"
-                                    Classes.warning="{Binding IsIntegrityWarning}"
-                                    Classes.error="{Binding IsIntegrityError}">
-                                <LucideIcon Kind="FileCheck"
-                                            HorizontalAlignment="Center"
-                                            VerticalAlignment="Center"
-                                            AutomationProperties.AccessibilityView="Raw" />
-                            </Border>
-                            <StackPanel Grid.Column="1" Spacing="{StaticResource Space1}">
-                                <TextBlock Classes="muted" Text="自检状态" />
-                                <TextBlock Classes="rail-value"
-                                           Classes.success="{Binding IsIntegritySuccess}"
-                                           Classes.warning="{Binding IsIntegrityWarning}"
-                                           Classes.error="{Binding IsIntegrityError}"
-                                           Text="{Binding IntegrityStatus}" />
-                            </StackPanel>
-                        </Grid>
-                    </StackPanel>
-
-                    <StackPanel Grid.Row="2"
-                                Margin="0,28,0,0"
-                                Spacing="{StaticResource Space3}">
-                        <Border Classes="divider" />
-                        <Grid ColumnDefinitions="20,*" ColumnSpacing="{StaticResource Space2}">
-                            <LucideIcon Kind="ShieldCheck"
-                                        Foreground="{DynamicResource AccentBrush}"
-                                        AutomationProperties.AccessibilityView="Raw" />
-                            <StackPanel Grid.Column="1" Spacing="{StaticResource Space1}">
-                                <TextBlock Classes="muted" Text="修改范围" />
-                                <TextBlock Classes="rail-value" Text="仅已验证版本" />
-                            </StackPanel>
-                        </Grid>
-                        <Grid ColumnDefinitions="20,*" ColumnSpacing="{StaticResource Space2}">
-                            <LucideIcon Kind="HardDrive"
-                                        Foreground="{DynamicResource AccentBrush}"
-                                        AutomationProperties.AccessibilityView="Raw" />
-                            <StackPanel Grid.Column="1" Spacing="{StaticResource Space2}">
-                                <StackPanel Spacing="{StaticResource Space1}">
-                                    <TextBlock Classes="muted" Text="备份存储" />
-                                    <TextBlock Classes="rail-value" Text="用户本地目录" />
-                                </StackPanel>
-                                <StackPanel Orientation="Horizontal" Spacing="{StaticResource Space2}">
-                                    <Button x:Name="OpenBackupDirectoryButton"
-                                            Classes="secondary icon"
-                                            Command="{Binding OpenBackupDirectoryCommand}"
-                                            ToolTip.Tip="打开备份目录"
-                                            AutomationProperties.Name="打开备份目录"
-                                            AutomationProperties.AutomationId="backup.open-directory">
-                                        <LucideIcon Kind="FolderOpen"
-                                                    AutomationProperties.AccessibilityView="Raw" />
-                                    </Button>
-                                    <Button x:Name="CleanupBackupsButton"
-                                            Classes="secondary icon"
-                                            Command="{Binding CleanupBackupsCommand}"
-                                            ToolTip.Tip="清理旧版本和重复备份"
-                                            AutomationProperties.Name="清理旧版本和重复备份"
-                                            AutomationProperties.AutomationId="backup.cleanup">
-                                        <LucideIcon Kind="Trash2"
-                                                    AutomationProperties.AccessibilityView="Raw" />
-                                    </Button>
-                                </StackPanel>
-                            </StackPanel>
-                        </Grid>
-                    </StackPanel>
-
-                    <StackPanel Grid.Row="4" Spacing="{StaticResource Space2}">
-                        <StackPanel Orientation="Horizontal" Spacing="{StaticResource Space2}">
-                            <Ellipse Width="7"
-                                     Height="7"
-                                     Fill="{DynamicResource SuccessBrush}"
-                                     VerticalAlignment="Center"
-                                     AutomationProperties.AccessibilityView="Raw" />
-                            <TextBlock Classes="muted" Text="MIT 开源软件" />
-                        </StackPanel>
-                        <TextBlock Classes="muted platform-detail"
-                                   Text="{Binding PlatformDetail}"
-                                   TextWrapping="Wrap" />
-                    </StackPanel>
-                </Grid>
-            </Border>
-
-            <Grid Grid.Column="1" RowDefinitions="*,Auto">
-                <ScrollViewer Grid.Row="0"
-                              HorizontalContentAlignment="Stretch"
-                              HorizontalScrollBarVisibility="Disabled"
-                              VerticalScrollBarVisibility="Auto">
-                    <StackPanel Classes="main-content"
-                                MaxWidth="840"
-                                Margin="{StaticResource PagePadding}"
-                                HorizontalAlignment="Stretch"
-                                Spacing="0">
-                        <StackPanel Spacing="{StaticResource Space4}">
-                            <Grid ColumnDefinitions="*,Auto">
-                                <StackPanel Orientation="Horizontal"
-                                            Spacing="{StaticResource Space2}"
-                                            VerticalAlignment="Center">
-                                    <TextBlock Classes="muted mono" Text="01" />
-                                    <TextBlock Classes="h2" Text="安装目录" />
-                                </StackPanel>
-                                <Border Grid.Column="1"
-                                        Classes="status-pill"
-                                        Classes.warning="{Binding IsQqRunning}">
-                                    <StackPanel Orientation="Horizontal" Spacing="{StaticResource Space1}">
-                                        <LucideIcon Kind="MonitorCog"
-                                                    Size="{StaticResource IconSizeSm}"
-                                                    Foreground="{DynamicResource AccentBrush}"
-                                                    AutomationProperties.AccessibilityView="Raw" />
-                                        <TextBlock Text="{Binding QqProcessStatus}"
-                                                   FontSize="{StaticResource FontSizeXs}"
-                                                   FontWeight="SemiBold" />
-                                    </StackPanel>
-                                </Border>
-                            </Grid>
-
-                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="{StaticResource Space3}">
-                                <StackPanel Spacing="{StaticResource Space1}">
-                                    <TextBlock x:Name="InstallPathLabel"
-                                               Classes="label"
-                                               Text="QQ 程序目录" />
-                                    <TextBox x:Name="InstallPathBox"
-                                             Classes="mono"
-                                             Text="{Binding InstallPath, Mode=TwoWay}"
-                                             PlaceholderText="选择包含 QQ.exe 与 versions 的目录"
-                                             AutomationProperties.LabeledBy="{Binding #InstallPathLabel}"
-                                             AutomationProperties.AutomationId="install.path" />
-                                </StackPanel>
-                                <Button x:Name="BrowseButton"
+                    <StackPanel Margin="0,22,0,0"
+                                Spacing="8">
+                        <TextBlock Classes="field-label"
+                                   Text="QQ 安装目录" />
+                        <Grid ColumnDefinitions="*,Auto"
+                              ColumnSpacing="8">
+                            <arc:Input x:Name="InstallPathBox"
+                                       Text="{Binding InstallPath, Mode=TwoWay}"
+                                       Placeholder="{Binding InstallPathPlaceholder}"
+                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                       AutomationProperties.Name="QQ 程序目录"
+                                       AutomationProperties.AutomationId="install.path" />
+                            <arc:Button x:Name="BrowseButton"
                                         Grid.Column="1"
-                                        Classes="secondary icon"
-                                        Margin="0,17,0,0"
+                                        Variant="Secondary"
                                         Command="{Binding BrowseCommand}"
                                         ToolTip.Tip="选择 QQ 安装目录"
                                         AutomationProperties.Name="选择 QQ 安装目录"
                                         AutomationProperties.AutomationId="install.browse">
-                                    <LucideIcon Kind="FolderOpen"
-                                                AutomationProperties.AccessibilityView="Raw" />
-                                </Button>
-                            </Grid>
-
-                            <Border Classes="status-band"
-                                    Classes.success="{Binding IsStatusSuccess}"
-                                    Classes.warning="{Binding IsStatusWarning}"
-                                    Classes.error="{Binding IsStatusError}">
-                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="{StaticResource Space3}">
-                                    <LucideIcon Kind="SquareActivity"
-                                                Size="{StaticResource IconSizeLg}"
-                                                VerticalAlignment="Top"
-                                                AutomationProperties.AccessibilityView="Raw" />
-                                    <StackPanel Grid.Column="1" Spacing="{StaticResource Space1}">
-                                        <TextBlock x:Name="StatusTitleText"
-                                                   Classes="h2"
-                                                   Text="{Binding StatusTitle}"
-                                                   TextWrapping="Wrap"
-                                                   AutomationProperties.LiveSetting="Polite"
-                                                   AutomationProperties.AutomationId="status.title" />
-                                        <TextBlock Classes="secondary"
-                                                   Text="{Binding StatusDetail}"
-                                                   TextWrapping="Wrap" />
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
-
-                            <Border Classes="busy-strip" IsVisible="{Binding IsBusy}">
-                                <Grid RowDefinitions="Auto,Auto"
-                                      RowSpacing="{StaticResource Space2}">
-                                    <TextBlock Text="{Binding BusyText}"
-                                               TextWrapping="Wrap"
-                                               AutomationProperties.LiveSetting="Polite" />
-                                    <ProgressBar Grid.Row="1"
-                                                 Classes="busy-progress"
-                                                 IsIndeterminate="True"
-                                                 AutomationProperties.AccessibilityView="Raw" />
-                                </Grid>
-                            </Border>
-                        </StackPanel>
-
-                        <Border Classes="divider" Margin="{StaticResource SectionDividerMargin}" />
-
-                        <StackPanel Spacing="{StaticResource Space4}">
-                            <Grid ColumnDefinitions="*,Auto">
                                 <StackPanel Orientation="Horizontal"
-                                            Spacing="{StaticResource Space2}"
-                                            VerticalAlignment="Center">
-                                    <TextBlock Classes="muted mono" Text="02" />
-                                    <TextBlock Classes="h2" Text="QQ 版本" />
+                                            Spacing="5">
+                                    <lucide:LucideIcon Kind="FolderOpen"
+                                                       Size="14"
+                                                       AutomationProperties.AccessibilityView="Raw" />
+                                    <TextBlock Text="浏览" />
                                 </StackPanel>
-                                <Border Grid.Column="1" Classes="status-pill">
-                                    <StackPanel Orientation="Horizontal" Spacing="{StaticResource Space1}">
-                                        <LucideIcon Kind="PackageSearch"
-                                                    Size="{StaticResource IconSizeSm}"
-                                                    Foreground="{DynamicResource AccentBrush}"
-                                                    AutomationProperties.AccessibilityView="Raw" />
-                                        <TextBlock Text="{Binding VersionStatus}"
-                                                   FontSize="{StaticResource FontSizeXs}"
-                                                   FontWeight="SemiBold" />
-                                    </StackPanel>
+                            </arc:Button>
+                        </Grid>
+                    </StackPanel>
+
+                    <Border x:Name="PatchCard"
+                            Classes="function-panel"
+                            Margin="0,24,0,0">
+                        <Grid RowDefinitions="Auto,Auto,Auto">
+                            <Grid ColumnDefinitions="Auto,*,Auto"
+                                  ColumnSpacing="12">
+                                <Border Classes="function-icon">
+                                    <lucide:LucideIcon Kind="ShieldCheck"
+                                                       Size="17"
+                                                       Foreground="{arc:ArcDesignTokenResource Accent}"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center"
+                                                       AutomationProperties.AccessibilityView="Raw" />
                                 </Border>
+                                <StackPanel Grid.Column="1"
+                                            VerticalAlignment="Center"
+                                            Spacing="2">
+                                    <TextBlock Classes="function-title"
+                                               Text="防撤回补丁" />
+                                    <TextBlock Classes="function-meta"
+                                               Text="{Binding VersionStatus}" />
+                                </StackPanel>
+                                <arc:Button x:Name="RestoreButton"
+                                            Grid.Column="2"
+                                            Variant="Ghost"
+                                            Size="Small"
+                                            Command="{Binding RestoreCommand}"
+                                            IsVisible="{Binding ShowRestoreAction}"
+                                            IsEnabled="{Binding CanRestore}"
+                                            ToolTip.Tip="从校验备份恢复 wrapper.node"
+                                            AutomationProperties.Name="恢复 QQ 原始文件"
+                                            AutomationProperties.AutomationId="patch.restore">
+                                    <StackPanel Orientation="Horizontal"
+                                                Spacing="5">
+                                        <lucide:LucideIcon Kind="RotateCcw"
+                                                           Size="13"
+                                                           AutomationProperties.AccessibilityView="Raw" />
+                                        <TextBlock Text="恢复" />
+                                    </StackPanel>
+                                </arc:Button>
                             </Grid>
 
                             <ItemsControl x:Name="TargetList"
+                                          Grid.Row="1"
+                                          Margin="0,10,0,0"
                                           ItemsSource="{Binding Targets}"
                                           IsVisible="{Binding HasTargets}"
-                                          AutomationProperties.Name="可处理的 QQ 版本"
-                                          AutomationProperties.AutomationId="target.list">
+                                          AutomationProperties.Name="QQ 防撤回补丁状态">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:TargetItemViewModel">
-                                        <Border Classes="target-row">
-                                            <Grid RowDefinitions="Auto,Auto,Auto,Auto"
-                                                  ColumnDefinitions="Auto,*,Auto"
-                                                  RowSpacing="{StaticResource Space2}"
-                                                  ColumnSpacing="{StaticResource Space3}">
-                                                <TextBlock Classes="target-version"
-                                                           Text="{Binding Version}"
+                                        <Border Classes="operation-row">
+                                            <Grid ColumnDefinitions="*,Auto"
+                                                  ColumnSpacing="12">
+                                                <TextBlock Text="{Binding Version}"
+                                                           FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                           FontSize="{arc:ArcDesignTokenResource TypeBase}"
+                                                           FontWeight="{arc:ArcDesignTokenResource WeightMedium}"
+                                                           Foreground="{arc:ArcDesignTokenResource Foreground}"
                                                            VerticalAlignment="Center" />
-
-                                                <Border Grid.Column="2"
-                                                        Classes="state-badge"
-                                                        Classes.ready="{Binding IsReady}"
-                                                        Classes.installed="{Binding IsInstalled}"
-                                                        Classes.problem="{Binding IsProblem}"
-                                                        AutomationProperties.Name="版本状态">
-                                                    <TextBlock Text="{Binding StateLabel}" />
-                                                </Border>
-
-                                                <TextBlock Grid.Row="1"
-                                                           Grid.ColumnSpan="3"
-                                                           Classes="secondary"
-                                                           Text="{Binding Detail}"
-                                                           TextWrapping="Wrap" />
-
-                                                <TextBlock Grid.Row="2"
-                                                           Grid.Column="0"
-                                                           Classes="metadata-label"
-                                                           Text="SHA-256" />
-                                                <TextBlock Grid.Row="2"
-                                                           Grid.Column="1"
-                                                           Grid.ColumnSpan="2"
-                                                           Classes="metadata-value mono"
-                                                           Text="{Binding ShortHash}"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           ToolTip.Tip="{Binding Sha256}" />
-
-                                                <TextBlock Grid.Row="3"
-                                                           Grid.Column="0"
-                                                           Classes="metadata-label"
-                                                           Text="文件" />
-                                                <TextBlock Grid.Row="3"
-                                                           Grid.Column="1"
-                                                           Grid.ColumnSpan="2"
-                                                           Classes="metadata-value"
-                                                           Text="{Binding FilePath}"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           ToolTip.Tip="{Binding FilePath}" />
+                                                <arc:Badge Grid.Column="1"
+                                                           Size="Small"
+                                                           Tone="{Binding BadgeTone}"
+                                                           Content="{Binding StateLabel}"
+                                                           AutomationProperties.Name="补丁状态" />
                                             </Grid>
                                         </Border>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
 
-                            <Border Classes="empty-state" IsVisible="{Binding HasNoTargets}">
-                                <StackPanel Spacing="{StaticResource Space3}"
-                                            HorizontalAlignment="Center">
-                                    <LucideIcon Kind="PackageSearch"
-                                                Size="{StaticResource IconSizeXl}"
-                                                Foreground="{DynamicResource TextMutedBrush}"
-                                                HorizontalAlignment="Center"
-                                                AutomationProperties.AccessibilityView="Raw" />
-                                    <TextBlock Classes="h2"
-                                               Text="未发现 QQ 版本"
-                                               HorizontalAlignment="Center" />
-                                    <TextBlock Classes="muted"
-                                               Text="选择有效的 QQ 安装目录后重新扫描"
-                                               TextAlignment="Center"
-                                               TextWrapping="Wrap" />
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
+                            <arc:EmptyState x:Name="PatchEmptyState"
+                                            Grid.Row="1"
+                                            IsVisible="{Binding HasNoTargets}"
+                                            Size="Small"
+                                            Margin="0,12,0,0"
+                                            Title="未发现 QQ 版本"
+                                            Description="选择正确的安装目录后重新扫描。"
+                                            Label="QQ 版本列表为空">
+                                <arc:EmptyState.Icon>
+                                    <lucide:LucideIcon Kind="PackageSearch"
+                                                       Size="20"
+                                                       AutomationProperties.AccessibilityView="Raw" />
+                                </arc:EmptyState.Icon>
+                                <arc:EmptyState.Action>
+                                    <arc:Button Content="重新扫描"
+                                                Variant="Secondary"
+                                                Size="Small"
+                                                Command="{Binding ScanCommand}" />
+                                </arc:EmptyState.Action>
+                            </arc:EmptyState>
 
-                        <Border Classes="divider" Margin="{StaticResource SectionDividerMargin}" />
+                            <arc:Accordion x:Name="PatchDetailsAccordion"
+                                           Grid.Row="2"
+                                           Margin="0,8,0,0"
+                                           ExpandedIndex="-1"
+                                           IsVisible="{Binding HasTargets}">
+                                <arc:AccordionItem Header="技术详情">
+                                    <ItemsControl ItemsSource="{Binding Targets}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:TargetItemViewModel">
+                                                <StackPanel Spacing="8">
+                                                    <TextBlock Text="{Binding Detail}"
+                                                               Classes="detail-copy" />
+                                                    <TextBlock Text="{Binding SignatureSummary}"
+                                                               Classes="detail-copy" />
+                                                    <Grid ColumnDefinitions="58,*"
+                                                          RowDefinitions="Auto,Auto"
+                                                          ColumnSpacing="8"
+                                                          RowSpacing="4">
+                                                        <TextBlock Classes="detail-label"
+                                                                   Text="SHA-256" />
+                                                        <TextBlock Grid.Column="1"
+                                                                   Classes="detail-value"
+                                                                   Text="{Binding ShortHash}"
+                                                                   ToolTip.Tip="{Binding Sha256}" />
+                                                        <TextBlock Grid.Row="1"
+                                                                   Classes="detail-label"
+                                                                   Text="文件" />
+                                                        <TextBlock Grid.Row="1"
+                                                                   Grid.Column="1"
+                                                                   Classes="detail-value"
+                                                                   Text="{Binding FilePath}"
+                                                                   ToolTip.Tip="{Binding FilePath}" />
+                                                    </Grid>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </arc:AccordionItem>
+                            </arc:Accordion>
+                        </Grid>
+                    </Border>
 
-                        <StackPanel Spacing="{StaticResource Space4}">
-                            <Grid ColumnDefinitions="*,Auto">
-                                <StackPanel Orientation="Horizontal"
-                                            Spacing="{StaticResource Space2}"
-                                            VerticalAlignment="Center">
-                                    <TextBlock Classes="muted mono" Text="03" />
-                                    <TextBlock Classes="h2" Text="完整性自检" />
-                                </StackPanel>
-                                <Border Grid.Column="1"
-                                        Classes="status-pill"
-                                        Classes.warning="{Binding IsIntegrityWarning}">
-                                    <StackPanel Orientation="Horizontal" Spacing="{StaticResource Space1}">
-                                        <LucideIcon Kind="FileCheck"
-                                                    Size="{StaticResource IconSizeSm}"
-                                                    Foreground="{DynamicResource AccentBrush}"
-                                                    AutomationProperties.AccessibilityView="Raw" />
-                                        <TextBlock Text="{Binding IntegrityTargetStatus}"
-                                                   FontSize="{StaticResource FontSizeXs}"
-                                                   FontWeight="SemiBold" />
-                                    </StackPanel>
+                    <Border x:Name="IntegrityCard"
+                            Classes="function-panel"
+                            Margin="0,14,0,0"
+                            IsVisible="{Binding IsIntegrityApplicable}">
+                        <Grid RowDefinitions="Auto,Auto,Auto">
+                            <Grid ColumnDefinitions="Auto,*,Auto"
+                                  ColumnSpacing="12">
+                                <Border Classes="function-icon">
+                                    <lucide:LucideIcon Kind="FileCheck"
+                                                       Size="17"
+                                                       Foreground="{arc:ArcDesignTokenResource Accent}"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center"
+                                                       AutomationProperties.AccessibilityView="Raw" />
                                 </Border>
+                                <StackPanel Grid.Column="1"
+                                            VerticalAlignment="Center"
+                                            Spacing="3">
+                                    <TextBlock Classes="function-title"
+                                               Text="完整性自检" />
+                                    <TextBlock x:Name="IntegrityTargetSummary"
+                                               Classes="function-meta"
+                                               Text="{Binding IntegrityTargetStatus}"
+                                               ToolTip.Tip="{Binding IntegrityDetail}"
+                                               AutomationProperties.Name="完整性自检文件数量"
+                                               AutomationProperties.LiveSetting="Polite" />
+                                </StackPanel>
+                                <arc:Button x:Name="RestoreIntegrityButton"
+                                            Grid.Column="2"
+                                            Variant="Ghost"
+                                            Size="Small"
+                                            Command="{Binding RestoreIntegrityCommand}"
+                                            IsVisible="{Binding ShowRestoreIntegrityAction}"
+                                            IsEnabled="{Binding CanRestoreIntegrity}"
+                                            ToolTip.Tip="从同目录备份还原 QQNT.dll"
+                                            AutomationProperties.Name="还原 QQNT.dll 原始文件"
+                                            AutomationProperties.AutomationId="integrity.restore">
+                                    <StackPanel Orientation="Horizontal"
+                                                Spacing="5">
+                                        <lucide:LucideIcon Kind="RotateCcw"
+                                                           Size="13"
+                                                           AutomationProperties.AccessibilityView="Raw" />
+                                        <TextBlock Text="还原" />
+                                    </StackPanel>
+                                </arc:Button>
                             </Grid>
 
-                            <Border x:Name="IntegrityStatusBand"
-                                    Classes="status-band"
-                                    Classes.success="{Binding IsIntegritySuccess}"
-                                    Classes.warning="{Binding IsIntegrityWarning}"
-                                    Classes.error="{Binding IsIntegrityError}">
-                                <Grid ColumnDefinitions="Auto,*"
-                                      RowDefinitions="Auto,Auto"
-                                      ColumnSpacing="{StaticResource Space3}"
-                                      RowSpacing="{StaticResource Space3}">
-                                    <LucideIcon Kind="ShieldAlert"
-                                                Size="{StaticResource IconSizeLg}"
-                                                VerticalAlignment="Top"
-                                                AutomationProperties.AccessibilityView="Raw" />
-                                    <StackPanel Grid.Column="1" Spacing="{StaticResource Space1}">
-                                        <TextBlock x:Name="IntegrityStatusText"
-                                                   Classes="h2"
-                                                   Text="{Binding IntegrityStatus}"
-                                                   TextWrapping="Wrap"
-                                                   AutomationProperties.LiveSetting="Polite" />
-                                        <TextBlock Classes="secondary"
-                                                   Text="{Binding IntegrityDetail}"
-                                                   TextWrapping="Wrap" />
-                                    </StackPanel>
-
-                                    <StackPanel Grid.Row="1"
-                                                Grid.Column="1"
-                                                Orientation="Horizontal"
-                                                Spacing="{StaticResource Space2}">
-                                        <Button x:Name="RestoreIntegrityButton"
-                                                Classes="secondary action"
-                                                Command="{Binding RestoreIntegrityCommand}"
-                                                IsEnabled="{Binding CanRestoreIntegrity}"
-                                                AutomationProperties.Name="还原 QQNT.dll 原始文件"
-                                                AutomationProperties.AutomationId="integrity.restore">
-                                            <StackPanel Orientation="Horizontal"
-                                                        Spacing="{StaticResource Space2}"
-                                                        VerticalAlignment="Center">
-                                                <LucideIcon Kind="RotateCcw"
-                                                            VerticalAlignment="Center"
-                                                            AutomationProperties.AccessibilityView="Raw" />
-                                                <TextBlock Text="还原文件" VerticalAlignment="Center" />
-                                            </StackPanel>
-                                        </Button>
-
-                                        <Button x:Name="ApplyIntegrityButton"
-                                                Classes="primary"
-                                                Command="{Binding ApplyIntegrityCommand}"
-                                                IsEnabled="{Binding CanApplyIntegrity}"
-                                                AutomationProperties.Name="关闭 QQNT.dll 完整性自检"
-                                                AutomationProperties.AutomationId="integrity.apply">
-                                            <StackPanel Orientation="Horizontal" Spacing="{StaticResource Space2}">
-                                                <LucideIcon Kind="ShieldOff"
-                                                            AutomationProperties.AccessibilityView="Raw" />
-                                                <TextBlock Text="关闭自检" />
-                                            </StackPanel>
-                                        </Button>
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
-
                             <ItemsControl x:Name="IntegrityTargetList"
+                                          Grid.Row="1"
+                                          Margin="0,10,0,0"
                                           ItemsSource="{Binding IntegrityTargets}"
                                           IsVisible="{Binding HasIntegrityTargets}"
                                           AutomationProperties.Name="QQNT.dll 完整性自检状态"
                                           AutomationProperties.AutomationId="integrity.list">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:QqntIntegrityTargetItemViewModel">
-                                        <Border Classes="target-row">
-                                            <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto"
-                                                  ColumnDefinitions="Auto,*,Auto"
-                                                  RowSpacing="{StaticResource Space2}"
-                                                  ColumnSpacing="{StaticResource Space3}">
-                                                <TextBlock Classes="target-version"
-                                                           Text="{Binding Version}"
+                                        <Border Classes="operation-row">
+                                            <Grid ColumnDefinitions="*,Auto"
+                                                  ColumnSpacing="12">
+                                                <TextBlock Text="{Binding Version}"
+                                                           FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                           FontSize="{arc:ArcDesignTokenResource TypeBase}"
+                                                           FontWeight="{arc:ArcDesignTokenResource WeightMedium}"
+                                                           Foreground="{arc:ArcDesignTokenResource Foreground}"
                                                            VerticalAlignment="Center" />
-
-                                                <Border Grid.Column="2"
-                                                        Classes="state-badge"
-                                                        Classes.ready="{Binding IsReady}"
-                                                        Classes.installed="{Binding IsPatched}"
-                                                        Classes.problem="{Binding IsProblem}"
-                                                        AutomationProperties.Name="自检状态">
-                                                    <TextBlock Text="{Binding StateLabel}" />
-                                                </Border>
-
-                                                <TextBlock Grid.Row="1"
-                                                           Grid.ColumnSpan="3"
-                                                           Classes="secondary"
-                                                           Text="{Binding Detail}"
-                                                           TextWrapping="Wrap" />
-
-                                                <TextBlock Grid.Row="2"
-                                                           Grid.Column="0"
-                                                           Classes="metadata-label"
-                                                           Text="SHA-256" />
-                                                <TextBlock Grid.Row="2"
-                                                           Grid.Column="1"
-                                                           Grid.ColumnSpan="2"
-                                                           Classes="metadata-value mono"
-                                                           Text="{Binding ShortHash}"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           ToolTip.Tip="{Binding Sha256}" />
-
-                                                <TextBlock Grid.Row="3"
-                                                           Grid.Column="0"
-                                                           Classes="metadata-label"
-                                                           Text="原始备份" />
-                                                <TextBlock Grid.Row="3"
-                                                           Grid.Column="1"
-                                                           Grid.ColumnSpan="2"
-                                                           Classes="metadata-value"
-                                                           Text="{Binding BackupLabel}" />
-
-                                                <TextBlock Grid.Row="4"
-                                                           Grid.Column="0"
-                                                           Classes="metadata-label"
-                                                           Text="文件" />
-                                                <TextBlock Grid.Row="4"
-                                                           Grid.Column="1"
-                                                           Grid.ColumnSpan="2"
-                                                           Classes="metadata-value"
-                                                           Text="{Binding FilePath}"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           ToolTip.Tip="{Binding FilePath}" />
+                                                <arc:Badge Grid.Column="1"
+                                                           Size="Small"
+                                                           Tone="{Binding BadgeTone}"
+                                                           Content="{Binding StateLabel}"
+                                                           AutomationProperties.Name="自检状态" />
                                             </Grid>
                                         </Border>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
 
-                            <Border x:Name="IntegrityEmptyState"
-                                    Classes="empty-state"
-                                    IsVisible="{Binding HasNoIntegrityTargets}">
-                                <StackPanel Spacing="{StaticResource Space3}"
-                                            HorizontalAlignment="Center">
-                                    <LucideIcon Kind="FileCheck"
-                                                Size="{StaticResource IconSizeXl}"
-                                                Foreground="{DynamicResource TextMutedBrush}"
-                                                HorizontalAlignment="Center"
-                                                AutomationProperties.AccessibilityView="Raw" />
-                                    <TextBlock Classes="h2"
-                                               Text="未发现 QQNT.dll"
-                                               HorizontalAlignment="Center" />
-                                    <TextBlock Classes="muted"
-                                               Text="选择有效的 QQ 安装目录后重新扫描"
-                                               TextAlignment="Center"
-                                               TextWrapping="Wrap" />
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
-                    </StackPanel>
-                </ScrollViewer>
+                            <arc:EmptyState x:Name="IntegrityEmptyState"
+                                            Grid.Row="1"
+                                            IsVisible="{Binding HasNoIntegrityTargets}"
+                                            Size="Small"
+                                            Margin="0,12,0,0"
+                                            Title="未发现 QQNT.dll"
+                                            Description="选择有效的 QQ 安装目录后重新扫描。"
+                                            Label="QQNT.dll 列表为空">
+                                <arc:EmptyState.Icon>
+                                    <lucide:LucideIcon Kind="FileSearch"
+                                                       Size="20"
+                                                       AutomationProperties.AccessibilityView="Raw" />
+                                </arc:EmptyState.Icon>
+                            </arc:EmptyState>
 
-                <Border Grid.Row="1" Classes="command-bar">
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="{StaticResource Space4}">
+                            <arc:Accordion x:Name="IntegrityDetailsAccordion"
+                                           Grid.Row="2"
+                                           Margin="0,8,0,0"
+                                           ExpandedIndex="-1"
+                                           IsVisible="{Binding HasIntegrityTargets}">
+                                <arc:AccordionItem Header="技术详情">
+                                    <ItemsControl ItemsSource="{Binding IntegrityTargets}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:QqntIntegrityTargetItemViewModel">
+                                                <StackPanel Spacing="8">
+                                                    <TextBlock Text="{Binding Detail}"
+                                                               Classes="detail-copy" />
+                                                    <TextBlock Text="{Binding BackupLabel}"
+                                                               Classes="detail-copy" />
+                                                    <Grid ColumnDefinitions="58,*"
+                                                          RowDefinitions="Auto,Auto"
+                                                          ColumnSpacing="8"
+                                                          RowSpacing="4">
+                                                        <TextBlock Classes="detail-label"
+                                                                   Text="SHA-256" />
+                                                        <TextBlock Grid.Column="1"
+                                                                   Classes="detail-value"
+                                                                   Text="{Binding ShortHash}"
+                                                                   ToolTip.Tip="{Binding Sha256}" />
+                                                        <TextBlock Grid.Row="1"
+                                                                   Classes="detail-label"
+                                                                   Text="文件" />
+                                                        <TextBlock Grid.Row="1"
+                                                                   Grid.Column="1"
+                                                                   Classes="detail-value"
+                                                                   Text="{Binding FilePath}"
+                                                                   ToolTip.Tip="{Binding FilePath}" />
+                                                    </Grid>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </arc:AccordionItem>
+                            </arc:Accordion>
+                        </Grid>
+                    </Border>
+
+                    <Border x:Name="BackupSection"
+                            Classes="utility-panel"
+                            Margin="0,16,0,0">
+                        <Grid ColumnDefinitions="Auto,*,Auto"
+                              ColumnSpacing="12">
+                            <lucide:LucideIcon Kind="HardDrive"
+                                               Size="17"
+                                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                               VerticalAlignment="Center"
+                                               AutomationProperties.AccessibilityView="Raw" />
+                            <StackPanel Grid.Column="1"
+                                        Spacing="2"
+                                        VerticalAlignment="Center">
+                                <TextBlock Classes="utility-title"
+                                           Text="本地备份" />
+                                <TextBlock Classes="utility-copy"
+                                           Text="{Binding BackupStatus}"
+                                           ToolTip.Tip="{Binding BackupStatus}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2"
+                                        Orientation="Horizontal"
+                                        Spacing="4"
+                                        VerticalAlignment="Center">
+                                <arc:Button x:Name="OpenBackupDirectoryButton"
+                                            Variant="Ghost"
+                                            Size="Small"
+                                            Command="{Binding OpenBackupDirectoryCommand}"
+                                            ToolTip.Tip="打开应用备份目录"
+                                            AutomationProperties.Name="打开备份目录"
+                                            AutomationProperties.AutomationId="backup.open-directory">
+                                    <StackPanel Orientation="Horizontal"
+                                                Spacing="4">
+                                        <lucide:LucideIcon Kind="FolderOpen"
+                                                           Size="13"
+                                                           AutomationProperties.AccessibilityView="Raw" />
+                                        <TextBlock Classes="compact-action-label"
+                                                   Text="目录" />
+                                    </StackPanel>
+                                </arc:Button>
+                                <arc:Button x:Name="CleanupBackupsButton"
+                                            Variant="Ghost"
+                                            Size="Small"
+                                            Command="{Binding CleanupBackupsCommand}"
+                                            ToolTip.Tip="清理旧版本和重复备份"
+                                            AutomationProperties.Name="清理旧版本和重复备份"
+                                            AutomationProperties.AutomationId="backup.cleanup">
+                                    <StackPanel Orientation="Horizontal"
+                                                Spacing="4">
+                                        <lucide:LucideIcon Kind="Trash2"
+                                                           Size="13"
+                                                           AutomationProperties.AccessibilityView="Raw" />
+                                        <TextBlock Classes="compact-action-label"
+                                                   Text="清理" />
+                                    </StackPanel>
+                                </arc:Button>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+
+        <Border x:Name="CommandDeck"
+                Grid.Row="2"
+                Background="{DynamicResource WorkbenchHeaderBrush}">
+            <Grid RowDefinitions="2,Auto">
+                <Border Height="2"
+                        Background="{arc:ArcDesignTokenResource Accent}" />
+                <Grid Grid.Row="1"
+                      Margin="28,12"
+                      ColumnDefinitions="*,Auto"
+                      ColumnSpacing="24">
+                    <Grid Grid.Column="0"
+                          ColumnDefinitions="3,*"
+                          ColumnSpacing="12"
+                          VerticalAlignment="Center">
+                        <Border Height="30"
+                                CornerRadius="2"
+                                Background="{arc:ArcDesignTokenResource Accent}"
+                                VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1"
+                                    Spacing="2">
+                            <TextBlock Classes="action-eyebrow"
+                                       Text="下一步" />
+                            <TextBlock Classes="action-copy"
+                                       Text="{Binding PrimaryActionHint}"
+                                       MaxWidth="620"
+                                       AutomationProperties.LiveSetting="Polite" />
+                        </StackPanel>
+                    </Grid>
+
+                    <StackPanel Grid.Column="1"
+                                Orientation="Horizontal"
+                                Spacing="9"
+                                VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal"
-                                    Spacing="{StaticResource Space2}"
+                                    Spacing="8"
+                                    IsVisible="{Binding ShowIdleFooter}"
                                     VerticalAlignment="Center">
-                            <LucideIcon Kind="PackageSearch"
-                                        Foreground="{DynamicResource AccentBrush}"
-                                        AutomationProperties.AccessibilityView="Raw" />
-                            <TextBlock Classes="muted"
-                                       Text="{Binding VersionStatus}"
+                            <Border Width="8"
+                                    Height="8"
+                                    CornerRadius="4"
+                                    Background="{arc:ArcDesignTokenResource Success}"
+                                    VerticalAlignment="Center" />
+                            <TextBlock Classes="action-copy"
+                                       Text="补丁生效中"
                                        VerticalAlignment="Center" />
                         </StackPanel>
 
-                        <StackPanel Grid.Column="1"
-                                    Orientation="Horizontal"
-                                    Spacing="{StaticResource Space2}"
-                                    HorizontalAlignment="Right">
-                            <Button x:Name="RestoreButton"
-                                    Classes="secondary action"
-                                    Command="{Binding RestoreCommand}"
-                                    IsEnabled="{Binding CanRestore}"
-                                    AutomationProperties.Name="恢复 QQ 原始文件"
-                                    AutomationProperties.AutomationId="patch.restore">
-                                <StackPanel Orientation="Horizontal"
-                                            Spacing="{StaticResource Space2}"
-                                            VerticalAlignment="Center">
-                                    <LucideIcon Kind="RotateCcw"
-                                                VerticalAlignment="Center"
-                                                AutomationProperties.AccessibilityView="Raw" />
-                                    <TextBlock Text="恢复备份"
-                                               VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
+                        <arc:ArcSpinner Width="18"
+                                        Height="18"
+                                        IsVisible="{Binding IsBusy}"
+                                        Foreground="{arc:ArcDesignTokenResource Accent}"
+                                        VerticalAlignment="Center"
+                                        AutomationProperties.AccessibilityView="Raw" />
 
-                            <Button x:Name="InstallButton"
-                                    Classes="primary"
+                        <arc:Button x:Name="ApplyIntegrityButton"
+                                    Variant="Primary"
+                                    Size="Large"
+                                    Command="{Binding ApplyIntegrityCommand}"
+                                    IsVisible="{Binding ShowApplyIntegrityAction}"
+                                    IsEnabled="{Binding CanApplyIntegrity}"
+                                    AutomationProperties.Name="关闭 QQNT.dll 完整性自检"
+                                    AutomationProperties.AutomationId="integrity.apply">
+                            <StackPanel Orientation="Horizontal"
+                                        Spacing="7">
+                                <lucide:LucideIcon Kind="ShieldOff"
+                                                   Size="15"
+                                                   AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock Text="关闭自检" />
+                            </StackPanel>
+                        </arc:Button>
+
+                        <arc:Button x:Name="CloseQqApplyIntegrityButton"
+                                    Variant="Primary"
+                                    Size="Large"
+                                    Command="{Binding CloseQqApplyIntegrityCommand}"
+                                    IsVisible="{Binding ShowCloseQqApplyIntegrityAction}"
+                                    IsEnabled="{Binding CanCloseQqApplyIntegrity}"
+                                    AutomationProperties.Name="关闭 QQ 并关闭完整性自检"
+                                    AutomationProperties.AutomationId="integrity.close-qq-apply">
+                            <StackPanel Orientation="Horizontal"
+                                        Spacing="7">
+                                <lucide:LucideIcon Kind="Power"
+                                                   Size="15"
+                                                   AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock Text="关闭 QQ 并处理自检" />
+                            </StackPanel>
+                        </arc:Button>
+
+                        <arc:Button x:Name="InstallButton"
+                                    Variant="Primary"
+                                    Size="Large"
                                     Command="{Binding InstallCommand}"
                                     IsVisible="{Binding ShowStandardInstallAction}"
                                     IsEnabled="{Binding CanInstall}"
                                     AutomationProperties.Name="安装 QQ 防撤回补丁"
                                     AutomationProperties.AutomationId="patch.install">
-                                <StackPanel Orientation="Horizontal" Spacing="{StaticResource Space2}">
-                                    <LucideIcon Kind="ShieldCheck"
-                                                AutomationProperties.AccessibilityView="Raw" />
-                                    <TextBlock Text="安装补丁" />
-                                </StackPanel>
-                            </Button>
+                            <StackPanel Orientation="Horizontal"
+                                        Spacing="7">
+                                <lucide:LucideIcon Kind="ShieldCheck"
+                                                   Size="15"
+                                                   AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock Text="安装防撤回" />
+                            </StackPanel>
+                        </arc:Button>
 
-                            <Button x:Name="CloseQqInstallAndRestartButton"
-                                    Classes="primary"
-                                    Command="{Binding CloseQqInstallAndRestartCommand}"
-                                    IsVisible="{Binding ShowCloseQqInstallAndRestart}"
-                                    IsEnabled="{Binding CanCloseQqInstallAndRestart}"
-                                    AutomationProperties.Name="关闭 QQ，安装防撤回补丁并重新启动 QQ"
-                                    AutomationProperties.AutomationId="patch.close-install-restart">
-                                <StackPanel Orientation="Horizontal" Spacing="{StaticResource Space2}">
-                                    <LucideIcon Kind="RefreshCw"
-                                                AutomationProperties.AccessibilityView="Raw" />
-                                    <TextBlock Text="关闭 QQ · 安装并重启" />
-                                </StackPanel>
-                            </Button>
-                        </StackPanel>
-                    </Grid>
-                </Border>
+                        <arc:Button x:Name="CloseQqAndInstallButton"
+                                    Variant="Primary"
+                                    Size="Large"
+                                    Command="{Binding CloseQqAndInstallCommand}"
+                                    IsVisible="{Binding ShowCloseQqAndInstall}"
+                                    IsEnabled="{Binding CanCloseQqAndInstall}"
+                                    AutomationProperties.Name="关闭 QQ 并安装防撤回补丁，完成后保持关闭"
+                                    AutomationProperties.AutomationId="patch.close-install">
+                            <StackPanel Orientation="Horizontal"
+                                        Spacing="7">
+                                <lucide:LucideIcon Kind="Power"
+                                                   Size="15"
+                                                   AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock Text="关闭 QQ 并安装" />
+                            </StackPanel>
+                        </arc:Button>
+
+                        <arc:Button x:Name="LaunchQqButton"
+                                    Variant="Primary"
+                                    Size="Large"
+                                    Command="{Binding LaunchQqCommand}"
+                                    IsVisible="{Binding ShowLaunchQqAction}"
+                                    IsEnabled="{Binding CanLaunchQqAction}"
+                                    AutomationProperties.Name="启动 QQ"
+                                    AutomationProperties.AutomationId="qq.launch">
+                            <StackPanel Orientation="Horizontal"
+                                        Spacing="7">
+                                <lucide:LucideIcon Kind="Play"
+                                                   Size="15"
+                                                   AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock Text="启动 QQ" />
+                            </StackPanel>
+                        </arc:Button>
+                    </StackPanel>
+                </Grid>
             </Grid>
-        </Grid>
+        </Border>
     </Grid>
 </Window>

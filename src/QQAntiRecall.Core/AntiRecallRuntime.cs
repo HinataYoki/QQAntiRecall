@@ -5,14 +5,37 @@ using Microsoft.Win32;
 namespace QQAntiRecall.Core;
 
 /// <summary>
+/// Identifies the QQ desktop client layout supported by a patch catalog.
+/// </summary>
+public enum QqPlatform
+{
+    Unsupported,
+    Windows,
+    MacOS,
+
+    /// <summary>Linux desktop QQ, which has no verified patch plan yet.</summary>
+    Linux,
+}
+
+/// <summary>
 /// Isolates platform, process, discovery, and clock inputs used by the patch service.
 /// </summary>
 internal interface IAntiRecallRuntime
 {
     /// <summary>
-    /// Indicates whether wrapper.node modification is supported on the current platform.
+    /// Identifies the desktop platform whose QQ layout this runtime can discover and modify.
     /// </summary>
-    bool IsWindows { get; }
+    QqPlatform Platform { get; }
+
+    /// <summary>
+    /// Identifies the instruction set the QQ native module is built for on this platform.
+    /// </summary>
+    QqArchitecture Architecture { get; }
+
+    /// <summary>
+    /// Indicates whether the current CPU architecture has a verified wrapper.node layout.
+    /// </summary>
+    bool IsPatchArchitectureSupported { get; }
 
     /// <summary>
     /// Provides the per-user root beneath which durable backups are stored.
@@ -35,14 +58,24 @@ internal interface IAntiRecallRuntime
     Task<bool> StopQqAsync(CancellationToken cancellationToken);
 
     /// <summary>
-    /// Starts QQ from an executable path already verified by the patch service.
+    /// Starts QQ from an installation root already verified by the patch service.
     /// </summary>
-    void StartQq(string executablePath);
+    void StartQq(string installRoot, bool useRosetta);
+
+    /// <summary>
+    /// Reseals a modified macOS bundle so its patched executable can pass code-signing checks.
+    /// </summary>
+    void RefreshMacCodeSignature(string wrapperPath);
 
     /// <summary>
     /// Enumerates likely QQ roots in discovery priority order.
     /// </summary>
     IEnumerable<string> EnumerateInstallCandidates();
+
+    /// <summary>
+    /// Enumerates macOS QQ user-data version directories in discovery priority order.
+    /// </summary>
+    IEnumerable<string> EnumerateMacVersionRoots();
 }
 
 /// <summary>
@@ -50,17 +83,57 @@ internal interface IAntiRecallRuntime
 /// </summary>
 internal sealed class SystemAntiRecallRuntime : IAntiRecallRuntime
 {
-    private static readonly string[] QqProcessNames = ["QQ", "QQNT"];
+    private static readonly string[] QqProcessNames = ["QQ", "QQNT", "qq"];
+    private static readonly Lazy<QqArchitecture> MacHostArchitecture = new(ProbeMacHostArchitecture);
 
     /// <summary>
-    /// Reports native Windows support without probing QQ files.
+    /// Reports the native desktop layout without probing QQ files.
     /// </summary>
-    public bool IsWindows => OperatingSystem.IsWindows();
+    public QqPlatform Platform => OperatingSystem.IsWindows()
+        ? QqPlatform.Windows
+        : OperatingSystem.IsMacOS()
+            ? QqPlatform.MacOS
+            : OperatingSystem.IsLinux()
+                ? QqPlatform.Linux
+                : QqPlatform.Unsupported;
+
+    /// <summary>
+    /// Maps the running process architecture onto the instruction set a QQ module must match.
+    /// </summary>
+    public QqArchitecture Architecture => Platform switch
+    {
+        // macOS QQ is universal: the slice that runs is chosen by the hardware, not by this process.
+        QqPlatform.MacOS => MacHostArchitecture.Value,
+        QqPlatform.Windows or QqPlatform.Linux =>
+            System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture switch
+            {
+                System.Runtime.InteropServices.Architecture.X64 => QqArchitecture.X86_64,
+                System.Runtime.InteropServices.Architecture.Arm64 => QqArchitecture.Arm64,
+                _ => QqArchitecture.Unknown,
+            },
+        _ => QqArchitecture.Unknown,
+    };
+
+    /// <summary>
+    /// Restricts modifications to the instruction sets that have a verified layout.
+    /// </summary>
+    public bool IsPatchArchitectureSupported => Platform switch
+    {
+        QqPlatform.Windows => Architecture == QqArchitecture.X86_64,
+        QqPlatform.MacOS => Architecture is QqArchitecture.X86_64 or QqArchitecture.Arm64,
+        QqPlatform.Linux => Architecture == QqArchitecture.X86_64,
+        _ => false,
+    };
 
     /// <summary>
     /// Returns the current user's local application data directory for private backups.
     /// </summary>
-    public string LocalApplicationDataPath => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+    public string LocalApplicationDataPath => OperatingSystem.IsMacOS()
+        ? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            "Library",
+            "Application Support")
+        : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 
     /// <summary>
     /// Returns the current UTC time for backup identity and ordering.
@@ -72,7 +145,7 @@ internal sealed class SystemAntiRecallRuntime : IAntiRecallRuntime
     /// </summary>
     public bool IsQqRunning()
     {
-        if (!OperatingSystem.IsWindows())
+        if (Platform == QqPlatform.Unsupported)
         {
             return false;
         }
@@ -103,7 +176,7 @@ internal sealed class SystemAntiRecallRuntime : IAntiRecallRuntime
     /// </summary>
     public async Task<bool> StopQqAsync(CancellationToken cancellationToken)
     {
-        if (!OperatingSystem.IsWindows())
+        if (Platform == QqPlatform.Unsupported)
         {
             return false;
         }
@@ -154,19 +227,79 @@ internal sealed class SystemAntiRecallRuntime : IAntiRecallRuntime
     }
 
     /// <summary>
-    /// Launches QQ with its installation directory as the working directory.
+    /// Launches QQ from its verified installation root.
     /// </summary>
-    public void StartQq(string executablePath)
+    public void StartQq(string installRoot, bool useRosetta)
     {
-        if (!OperatingSystem.IsWindows())
+        var normalizedRoot = Path.GetFullPath(installRoot);
+        if (Platform == QqPlatform.MacOS)
         {
-            throw new PlatformNotSupportedException("QQ restart is only supported on Windows.");
+            if (!Directory.Exists(normalizedRoot))
+            {
+                throw new DirectoryNotFoundException("未找到用于启动的 QQ.app。");
+            }
+
+            if (useRosetta)
+            {
+                using Process? rosettaProcess = Process.Start(new ProcessStartInfo
+                {
+                    FileName = "/usr/bin/arch",
+                    ArgumentList = { "-x86_64", Path.Combine(normalizedRoot, "Contents", "MacOS", "QQ") },
+                    UseShellExecute = false,
+                });
+                if (rosettaProcess is null)
+                {
+                    throw new InvalidOperationException("系统未能以 Rosetta 启动 QQ。");
+                }
+
+                return;
+            }
+
+            using Process? macProcess = Process.Start(new ProcessStartInfo
+            {
+                FileName = "/usr/bin/open",
+                ArgumentList = { "-n", normalizedRoot },
+                UseShellExecute = false,
+            });
+            if (macProcess is null)
+            {
+                throw new InvalidOperationException("系统未能启动 QQ.app。");
+            }
+
+            return;
         }
 
-        var normalizedPath = Path.GetFullPath(executablePath);
+        if (Platform == QqPlatform.Linux)
+        {
+            var linuxPath = Path.Combine(normalizedRoot, "qq");
+            if (!File.Exists(linuxPath))
+            {
+                throw new FileNotFoundException("未找到用于启动的 QQ 可执行文件。", linuxPath);
+            }
+
+            using Process? linuxProcess = Process.Start(new ProcessStartInfo
+            {
+                FileName = linuxPath,
+                WorkingDirectory = normalizedRoot,
+                UseShellExecute = false,
+            });
+            if (linuxProcess is null)
+            {
+                throw new InvalidOperationException("系统未能启动 QQ。");
+            }
+
+            return;
+        }
+
+        if (Platform != QqPlatform.Windows)
+        {
+            throw new PlatformNotSupportedException("QQ launch is not supported on this platform.");
+        }
+
+        var normalizedPath = Path.Combine(normalizedRoot, "QQ.exe");
         if (!File.Exists(normalizedPath))
         {
-            throw new FileNotFoundException("未找到用于重启的 QQ.exe。", normalizedPath);
+            throw new FileNotFoundException("未找到用于启动的 QQ.exe。", normalizedPath);
         }
 
         using Process? process = Process.Start(new ProcessStartInfo
@@ -182,10 +315,76 @@ internal sealed class SystemAntiRecallRuntime : IAntiRecallRuntime
     }
 
     /// <summary>
+    /// Signs a patched macOS executable when needed and reseals its containing application bundle.
+    /// </summary>
+    public void RefreshMacCodeSignature(string wrapperPath)
+    {
+        if (Platform != QqPlatform.MacOS)
+        {
+            return;
+        }
+
+        var normalizedWrapperPath = Path.GetFullPath(wrapperPath);
+        if (!File.Exists(normalizedWrapperPath))
+        {
+            throw new FileNotFoundException("未找到需要签名的 QQ 程序文件。", normalizedWrapperPath);
+        }
+
+        var bundleRoot = FindContainingMacBundle(normalizedWrapperPath);
+        using var verification = StartMacCodesign(["--verify", "--strict", normalizedWrapperPath]);
+        verification.WaitForExit();
+        if (verification.ExitCode != 0)
+        {
+            using var signWrapper = StartMacCodesign(["--force", "--sign", "-", normalizedWrapperPath]);
+            signWrapper.WaitForExit();
+            if (signWrapper.ExitCode != 0)
+            {
+                throw new IOException($"无法为补丁后的 QQ 程序重新签名：{ReadProcessError(signWrapper)}");
+            }
+        }
+
+        using var signBundle = StartMacCodesign(["--force", "--sign", "-", bundleRoot]);
+        signBundle.WaitForExit();
+        if (signBundle.ExitCode != 0)
+        {
+            throw new IOException($"无法为 QQ 应用包重新签名：{ReadProcessError(signBundle)}");
+        }
+
+        using var bundleVerification = StartMacCodesign(["--verify", "--strict", bundleRoot]);
+        bundleVerification.WaitForExit();
+        if (bundleVerification.ExitCode != 0)
+        {
+            throw new IOException($"QQ 应用包签名校验失败：{ReadProcessError(bundleVerification)}");
+        }
+    }
+
+    /// <summary>
     /// Yields registry install locations before conventional fixed-drive locations.
     /// </summary>
     public IEnumerable<string> EnumerateInstallCandidates()
     {
+        if (Platform == QqPlatform.MacOS)
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            yield return "/Applications/QQ.app";
+            yield return Path.Combine(home, "Applications", "QQ.app");
+            yield return Path.Combine(home, "Desktop", "QQ.app");
+            yield return Path.Combine(home, "Downloads", "QQ.app");
+            yield break;
+        }
+
+        if (Platform == QqPlatform.Linux)
+        {
+            yield return "/opt/QQ";
+            yield return "/usr/lib/QQ";
+            yield break;
+        }
+
+        if (Platform != QqPlatform.Windows)
+        {
+            yield break;
+        }
+
         if (!OperatingSystem.IsWindows())
         {
             yield break;
@@ -200,6 +399,30 @@ internal sealed class SystemAntiRecallRuntime : IAntiRecallRuntime
         {
             yield return candidate;
         }
+    }
+
+    /// <summary>
+    /// Yields sandboxed and conventional macOS QQ version directories.
+    /// </summary>
+    public IEnumerable<string> EnumerateMacVersionRoots()
+    {
+        if (Platform != QqPlatform.MacOS)
+        {
+            yield break;
+        }
+
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        yield return Path.Combine(
+            home,
+            "Library",
+            "Containers",
+            "com.tencent.qq",
+            "Data",
+            "Library",
+            "Application Support",
+            "QQ",
+            "versions");
+        yield return Path.Combine(home, "Library", "Application Support", "QQ", "versions");
     }
 
     /// <summary>
@@ -313,9 +536,27 @@ internal sealed class SystemAntiRecallRuntime : IAntiRecallRuntime
     {
         try
         {
-            return !process.HasExited && process.CloseMainWindow();
+            if (process.HasExited)
+            {
+                return false;
+            }
+
+            if (OperatingSystem.IsMacOS())
+            {
+                using Process? signal = Process.Start(new ProcessStartInfo
+                {
+                    FileName = "/bin/kill",
+                    ArgumentList = { "-TERM", process.Id.ToString(System.Globalization.CultureInfo.InvariantCulture) },
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                });
+                return signal is not null;
+            }
+
+            return process.CloseMainWindow();
         }
-        catch (Exception exception) when (exception is InvalidOperationException or NotSupportedException or System.ComponentModel.Win32Exception)
+        catch (Exception exception) when (exception is
+            InvalidOperationException or NotSupportedException or System.ComponentModel.Win32Exception or IOException)
         {
             return false;
         }
@@ -387,6 +628,94 @@ internal sealed class SystemAntiRecallRuntime : IAntiRecallRuntime
         foreach (Process process in processes)
         {
             process.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Locates the outermost application bundle that owns a macOS executable resource.
+    /// </summary>
+    private static string FindContainingMacBundle(string filePath)
+    {
+        var directory = Path.GetDirectoryName(filePath);
+        while (!string.IsNullOrEmpty(directory))
+        {
+            if (string.Equals(Path.GetExtension(directory), ".app", StringComparison.OrdinalIgnoreCase))
+            {
+                return directory;
+            }
+
+            directory = Path.GetDirectoryName(directory);
+        }
+
+        throw new InvalidOperationException("QQ 程序文件不在可验证的 macOS 应用包内。");
+    }
+
+    /// <summary>
+    /// Starts the system code-signing utility with fully separated arguments.
+    /// </summary>
+    private static Process StartMacCodesign(IEnumerable<string> arguments)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = "/usr/bin/codesign",
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        foreach (var argument in arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+
+        return Process.Start(startInfo)
+            ?? throw new InvalidOperationException("系统未提供用于校验 QQ 签名的 codesign 工具。");
+    }
+
+    /// <summary>
+    /// Reads bounded codesign diagnostics after its process has exited.
+    /// </summary>
+    private static string ReadProcessError(Process process)
+    {
+        var standardOutput = process.StandardOutput.ReadToEnd();
+        var standardError = process.StandardError.ReadToEnd();
+        var message = string.IsNullOrWhiteSpace(standardError) ? standardOutput : standardError;
+        return string.IsNullOrWhiteSpace(message) ? "codesign 返回非零状态。" : message.Trim();
+    }
+
+    /// <summary>
+    /// Reports the instruction set macOS QQ actually runs on this host, including under Rosetta.
+    /// </summary>
+    private static QqArchitecture ProbeMacHostArchitecture()
+    {
+        if (System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture
+            == System.Runtime.InteropServices.Architecture.Arm64)
+        {
+            return QqArchitecture.Arm64;
+        }
+
+        try
+        {
+            using Process process = Process.Start(new ProcessStartInfo
+            {
+                FileName = "/usr/sbin/sysctl",
+                ArgumentList = { "-n", "hw.optional.arm64" },
+                RedirectStandardOutput = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            }) ?? throw new InvalidOperationException();
+            string output = process.StandardOutput.ReadToEnd().Trim();
+            process.WaitForExit(2000);
+
+            // hw.optional.arm64 stays 1 while this x64 process runs under Rosetta on Apple Silicon.
+            return string.Equals(output, "1", StringComparison.Ordinal)
+                ? QqArchitecture.Arm64
+                : QqArchitecture.X86_64;
+        }
+        catch (Exception exception) when (exception is
+            InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
+        {
+            return QqArchitecture.X86_64;
         }
     }
 }

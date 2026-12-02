@@ -96,13 +96,285 @@ public sealed class AntiRecallServiceTests
     }
 
     /// <summary>
+    /// Verifies the macOS Intel wrapper profile installs only the verified server-notification call and restores exactly.
+    /// </summary>
+    [Fact]
+    public async Task InstallAndRestoreAsync_AcceptsMacBundleProfile()
+    {
+        using var workspace = new TestWorkspace();
+        workspace.Runtime.Platform = QqPlatform.MacOS;
+        var targetPath = workspace.CreateMacInstall("7.0.2-53644");
+        var original = File.ReadAllBytes(targetPath);
+        var service = workspace.CreateService();
+
+        var ready = await service.ScanAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
+        var readyTarget = Assert.Single(ready.Targets);
+        Assert.True(ready.IsPlatformSupported);
+        Assert.Equal(TargetPatchState.ReadyToInstall, readyTarget.State);
+        Assert.Equal("7.0.2-53644", readyTarget.Version);
+        Assert.Equal(PatchCatalog.MacProfiles[0].ExpectedMatchCounts, readyTarget.Signatures.Select(
+            status => status.OriginalMatchCount));
+
+        var installed = await service.InstallAsync(
+            workspace.InstallRoot,
+            TestContext.Current.CancellationToken);
+        var installedTarget = Assert.Single(installed.Scan.Targets);
+        Assert.True(installed.Succeeded);
+        Assert.Equal(TargetPatchState.Installed, installedTarget.State);
+        Assert.True(installed.Scan.CanLaunchQq);
+        Assert.Equal(PatchCatalog.MacProfiles[0].ExpectedMatchCounts, installedTarget.Signatures.Select(
+            status => status.PatchedMatchCount));
+
+        var patched = File.ReadAllBytes(targetPath);
+        Assert.Single(WildcardPattern.FindAll(patched, PatchCatalog.MacNormalRecallFunctionAnchor));
+        Assert.Single(WildcardPattern.FindAll(
+            patched,
+            PatchCatalog.MacLegacyDefinitions[0].OriginalPattern));
+        Assert.Empty(WildcardPattern.FindAll(
+            patched,
+            PatchCatalog.MacLegacyDefinitions[0].PatchedPattern));
+        for (var index = 0; index < PatchCatalog.MacNormalRecallCallDefinitions.Count; index++)
+        {
+            var definition = PatchCatalog.MacNormalRecallCallDefinitions[index];
+            Assert.Empty(WildcardPattern.FindAll(patched, definition.OriginalPattern));
+            Assert.Equal(
+                PatchCatalog.MacProfiles[0].ExpectedMatchCounts[index],
+                WildcardPattern.FindAll(patched, definition.PatchedPattern).Count);
+        }
+
+        var traceless = PatchCatalog.MacDefinitions[^1];
+        Assert.Empty(WildcardPattern.FindAll(patched, traceless.OriginalPattern));
+        Assert.Equal(5, WildcardPattern.FindAll(patched, traceless.PatchedPattern).Count);
+
+        var restored = await service.RestoreAsync(
+            workspace.InstallRoot,
+            TestContext.Current.CancellationToken);
+        Assert.True(restored.Succeeded);
+        Assert.Equal(original, File.ReadAllBytes(targetPath));
+        Assert.Equal(TargetPatchState.ReadyToInstall, Assert.Single(restored.Scan.Targets).State);
+    }
+
+    /// <summary>
+    /// Verifies the current macOS hot update is patched instead of the stale app bundle.
+    /// </summary>
+    [Fact]
+    public async Task InstallAndRestoreAsync_MacHotUpdate_TargetsActiveVersionOnly()
+    {
+        using var workspace = new TestWorkspace();
+        workspace.Runtime.Platform = QqPlatform.MacOS;
+        var bundleTargetPath = workspace.CreateMacInstall("7.0.2-53644");
+        var bundleOriginal = File.ReadAllBytes(bundleTargetPath);
+        var updateTargetPath = workspace.CreateMacHotUpdate("7.0.3-54395");
+        var updateOriginal = File.ReadAllBytes(updateTargetPath);
+        var service = workspace.CreateService();
+
+        var ready = await service.ScanAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
+        var readyTarget = Assert.Single(ready.Targets);
+        Assert.True(ready.IsPlatformSupported);
+        Assert.Equal(TargetPatchState.ReadyToInstall, readyTarget.State);
+        Assert.Equal("7.0.3-54395", readyTarget.Version);
+        Assert.Equal(updateTargetPath, readyTarget.FilePath);
+
+        var installed = await service.InstallAsync(
+            workspace.InstallRoot,
+            TestContext.Current.CancellationToken);
+        Assert.True(installed.Succeeded);
+        Assert.Equal(TargetPatchState.Installed, Assert.Single(installed.Scan.Targets).State);
+        Assert.Equal(bundleOriginal, File.ReadAllBytes(bundleTargetPath));
+        Assert.NotEqual(updateOriginal, File.ReadAllBytes(updateTargetPath));
+
+        var restored = await service.RestoreAsync(
+            workspace.InstallRoot,
+            TestContext.Current.CancellationToken);
+        Assert.True(restored.Succeeded);
+        Assert.Equal(updateOriginal, File.ReadAllBytes(updateTargetPath));
+        Assert.Equal(bundleOriginal, File.ReadAllBytes(bundleTargetPath));
+    }
+
+    /// <summary>
+    /// Verifies a missing requested hot update is reported instead of silently patching the base bundle.
+    /// </summary>
+    [Fact]
+    public async Task ScanAsync_MacHotUpdateMissing_IsFailClosed()
+    {
+        using var workspace = new TestWorkspace();
+        workspace.Runtime.Platform = QqPlatform.MacOS;
+        workspace.CreateMacInstall("7.0.2-53644");
+        var versionsRoot = workspace.ConfigureMacHotUpdate("7.0.3-54395", createWrapper: false);
+
+        var scan = await workspace.CreateService().ScanAsync(
+            workspace.InstallRoot,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(TargetPatchState.Missing, Assert.Single(scan.Targets).State);
+        Assert.False(scan.CanInstall);
+        Assert.Contains(Path.Combine(versionsRoot, "7.0.3-54395"), scan.Targets[0].FilePath);
+    }
+
+    /// <summary>
+    /// Verifies the previous single-entry macOS patch is recognized and upgraded from its exact original backup.
+    /// </summary>
+    [Fact]
+    public async Task InstallAsync_UpgradesMacPreviewPatchAndPreservesLocalRecall()
+    {
+        using var workspace = new TestWorkspace();
+        workspace.Runtime.Platform = QqPlatform.MacOS;
+        var legacy = workspace.CreateMacLegacyInstalledWithBackup("7.0.2-53644");
+        var service = workspace.CreateService();
+
+        var legacyScan = await service.ScanAsync(
+            workspace.InstallRoot,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(TargetPatchState.LegacyInstalled, Assert.Single(legacyScan.Targets).State);
+        Assert.True(legacyScan.CanInstall);
+        Assert.True(legacyScan.CanRestore);
+        Assert.Equal(legacy.BackupId, legacyScan.LatestBackupId);
+
+        var upgraded = await service.InstallAsync(
+            workspace.InstallRoot,
+            TestContext.Current.CancellationToken);
+
+        Assert.True(upgraded.Succeeded);
+        Assert.Contains("旧版 Mac 预览补丁已升级", upgraded.Message);
+        Assert.Equal(TargetPatchState.Installed, Assert.Single(upgraded.Scan.Targets).State);
+        var patched = File.ReadAllBytes(legacy.TargetPath);
+        Assert.Single(WildcardPattern.FindAll(
+            patched,
+            PatchCatalog.MacLegacyDefinitions[0].OriginalPattern));
+        for (var index = 0; index < PatchCatalog.MacNormalRecallCallDefinitions.Count; index++)
+        {
+            var definition = PatchCatalog.MacNormalRecallCallDefinitions[index];
+            Assert.Equal(
+                PatchCatalog.MacProfiles[0].ExpectedMatchCounts[index],
+                WildcardPattern.FindAll(patched, definition.PatchedPattern).Count);
+        }
+
+        var restored = await service.RestoreAsync(
+            workspace.InstallRoot,
+            TestContext.Current.CancellationToken);
+        Assert.True(restored.Succeeded);
+        Assert.Equal(legacy.Original, File.ReadAllBytes(legacy.TargetPath));
+    }
+
+    /// <summary>
+    /// Verifies a macOS notification call that does not target the validated local helper is rejected.
+    /// </summary>
+    [Fact]
+    public async Task ScanAsync_MacNormalRecallCallWithUnexpectedTarget_IsRejected()
+    {
+        using var workspace = new TestWorkspace();
+        workspace.Runtime.Platform = QqPlatform.MacOS;
+        var targetPath = workspace.CreateMacInstall("7.0.2-53644");
+        var content = File.ReadAllBytes(targetPath);
+        var definition = PatchCatalog.MacDefinitions[0];
+        var match = Assert.Single(WildcardPattern.FindAll(content, definition.OriginalPattern));
+        BinaryPrimitives.WriteInt32LittleEndian(
+            content.AsSpan(match + definition.PatchOffset + 1, sizeof(int)),
+            0);
+        File.WriteAllBytes(targetPath, content);
+
+        var scan = await workspace.CreateService().ScanAsync(
+            workspace.InstallRoot,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(TargetPatchState.Inconsistent, Assert.Single(scan.Targets).State);
+        Assert.False(scan.CanInstall);
+    }
+
+    /// <summary>
+    /// Verifies an unverified macOS CPU architecture is rejected before any file is changed.
+    /// </summary>
+    [Fact]
+    public async Task MacUnsupportedArchitecture_DoesNotModifyQqBundle()
+    {
+        using var workspace = new TestWorkspace();
+        workspace.Runtime.Platform = QqPlatform.MacOS;
+        workspace.Runtime.IsPatchArchitectureSupported = false;
+        var targetPath = workspace.CreateMacInstall("7.0.2-53644");
+        var original = File.ReadAllBytes(targetPath);
+
+        var service = workspace.CreateService();
+        var scan = await service.ScanAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
+        var install = await service.InstallAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
+
+        Assert.False(scan.IsPlatformSupported);
+        Assert.False(install.Succeeded);
+        Assert.Equal(original, File.ReadAllBytes(targetPath));
+    }
+
+    /// <summary>
+    /// Verifies the macOS close-install workflow stops QQ, installs once, and leaves it stopped for manual launch.
+    /// </summary>
+    [Fact]
+    public async Task CloseQqAndInstallAsync_MacBundle_WorksAndLeavesQqStopped()
+    {
+        using var workspace = new TestWorkspace();
+        workspace.Runtime.Platform = QqPlatform.MacOS;
+        var targetPath = workspace.CreateMacInstall("7.0.2-53644");
+        workspace.Runtime.QqRunning = true;
+        var service = workspace.CreateService();
+
+        var result = await service.CloseQqAndInstallAsync(
+            workspace.InstallRoot,
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.Succeeded);
+        Assert.False(result.Scan.IsQqRunning);
+        Assert.True(result.Scan.CanLaunchQq);
+        Assert.Equal(1, workspace.Runtime.StopQqCallCount);
+        Assert.Equal(0, workspace.Runtime.StartQqCallCount);
+
+        int signatureRefreshCount = workspace.Runtime.MacCodeSignatureRefreshPaths.Count;
+        var launch = await service.LaunchQqAsync(
+            workspace.InstallRoot,
+            TestContext.Current.CancellationToken);
+        Assert.True(launch.Succeeded);
+        Assert.Equal(1, workspace.Runtime.StartQqCallCount);
+        Assert.Equal(workspace.InstallRoot, workspace.Runtime.StartedQqExecutablePath);
+        Assert.Equal(signatureRefreshCount + 1, workspace.Runtime.MacCodeSignatureRefreshPaths.Count);
+        Assert.Equal(targetPath, workspace.Runtime.MacCodeSignatureRefreshPaths[^1]);
+    }
+
+    /// <summary>
+    /// Verifies macOS rollback files are written outside the signed application bundle.
+    /// </summary>
+    [Fact]
+    public async Task InstallAsync_MacKeepsTransientRollbackOutsideBundle()
+    {
+        using var workspace = new TestWorkspace();
+        workspace.Runtime.Platform = QqPlatform.MacOS;
+        var targetPath = workspace.CreateMacInstall("7.0.2-53644");
+        var replacer = new RecordingFileReplacer();
+        var service = workspace.CreateService(replacer);
+
+        var result = await service.InstallAsync(
+            workspace.InstallRoot,
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.Succeeded);
+        var rollbackPath = Assert.Single(replacer.RollbackPaths);
+        Assert.StartsWith(
+            "..",
+            Path.GetRelativePath(workspace.InstallRoot, rollbackPath),
+            StringComparison.Ordinal);
+        Assert.Contains("QQAntiRecall-rollbacks", rollbackPath, StringComparison.Ordinal);
+        Assert.Empty(Directory.EnumerateFiles(
+            Path.GetDirectoryName(targetPath)!,
+            "*.rollback",
+            SearchOption.AllDirectories));
+    }
+
+    /// <summary>
     /// Verifies current and ready QQ targets can use different layouts in one transaction.
     /// </summary>
     [Fact]
     public async Task InstallAndRestoreAsync_AcceptsMixedProfilesAcrossConfiguredTargets()
     {
         using var workspace = new TestWorkspace();
-        var targetPaths = workspace.CreateInstall("current", "ready");
+        var targetPaths = workspace.CreateInstall(
+            PatchCatalog.Profiles[0].Name,
+            PatchCatalog.Profiles[1].Name);
         var selectedProfiles = PatchCatalog.Profiles.Take(targetPaths.Count).ToArray();
         Assert.Equal(targetPaths.Count, selectedProfiles.Length);
         for (var index = 0; index < targetPaths.Count; index++)
@@ -232,6 +504,43 @@ public sealed class AntiRecallServiceTests
     }
 
     /// <summary>
+    /// Verifies the previous Windows preview now matches the safe current patch and can still be restored.
+    /// </summary>
+    [Fact]
+    public async Task InstallAsync_RecognizesPreviousWindowsPreviewAsInstalled()
+    {
+        using var workspace = new TestWorkspace();
+        var preview = workspace.CreatePreviousWindowsInstalledWithBackup(
+            PatchCatalog.DefaultProfile.Name);
+        var service = workspace.CreateService();
+
+        var previewScan = await service.ScanAsync(
+            workspace.InstallRoot,
+            TestContext.Current.CancellationToken);
+
+        var previewTarget = Assert.Single(previewScan.Targets);
+        Assert.Equal(TargetPatchState.Installed, previewTarget.State);
+        Assert.False(previewScan.CanInstall);
+        Assert.True(previewScan.CanRestore);
+        Assert.Equal(preview.BackupId, previewScan.LatestBackupId);
+
+        var reinstall = await service.InstallAsync(
+            workspace.InstallRoot,
+            TestContext.Current.CancellationToken);
+
+        Assert.True(reinstall.Succeeded);
+        Assert.Contains("无需重复操作", reinstall.Message);
+        Assert.Equal(TargetPatchState.Installed, Assert.Single(reinstall.Scan.Targets).State);
+
+        var restored = await service.RestoreAsync(
+            workspace.InstallRoot,
+            TestContext.Current.CancellationToken);
+
+        Assert.True(restored.Succeeded);
+        Assert.Equal(preview.Original, File.ReadAllBytes(preview.TargetPath));
+    }
+
+    /// <summary>
     /// Verifies normal-recall replacements are anchored to QQ's explicit server-notification flag.
     /// </summary>
     [Fact]
@@ -247,6 +556,22 @@ public sealed class AntiRecallServiceTests
             Assert.Empty(WildcardPattern.FindAll(materialized, localOperationFlag));
             Assert.Equal(new byte[] { 0x90, 0x90, 0x90, 0x90, 0x90 }, definition.Replacement);
         });
+    }
+
+    /// <summary>
+    /// Verifies the group notification patch skips the native recall call instead of allowing it.
+    /// </summary>
+    [Fact]
+    public void PatchCatalog_GroupRecallDefinitionKeepsTheOriginalMessage()
+    {
+        var definition = PatchCatalog.Definitions[^1];
+
+        Assert.Equal("Group recall notification update", definition.Name);
+        Assert.Equal(0, definition.PatchOffset);
+        Assert.Equal(new byte[] { 0x48, 0x31, 0xC0, 0x90, 0x90 }, definition.Replacement);
+        Assert.Equal(
+            definition.Replacement.Select(value => (byte?)value),
+            definition.ReplacementPattern);
     }
 
     /// <summary>
@@ -542,36 +867,35 @@ public sealed class AntiRecallServiceTests
     }
 
     /// <summary>
-    /// Verifies the automated running-QQ workflow closes QQ, installs transactionally, and restarts the verified executable.
+    /// Verifies the automated running-QQ workflow closes QQ, installs transactionally, and leaves QQ stopped.
     /// </summary>
     [Fact]
-    public async Task CloseQqInstallAndRestartAsync_ClosesInstallsAndRestartsQq()
+    public async Task CloseQqAndInstallAsync_ClosesInstallsAndLeavesQqStopped()
     {
         using var workspace = new TestWorkspace();
         workspace.CreateInstall("current");
         workspace.Runtime.QqRunning = true;
         var service = workspace.CreateService();
 
-        var result = await service.CloseQqInstallAndRestartAsync(
+        var result = await service.CloseQqAndInstallAsync(
             workspace.InstallRoot,
             TestContext.Current.CancellationToken);
 
         Assert.True(result.Succeeded);
-        Assert.True(result.Scan.IsQqRunning);
+        Assert.False(result.Scan.IsQqRunning);
+        Assert.True(result.Scan.CanLaunchQq);
         Assert.Equal(TargetPatchState.Installed, Assert.Single(result.Scan.Targets).State);
         Assert.Equal(1, workspace.Runtime.StopQqCallCount);
-        Assert.Equal(1, workspace.Runtime.StartQqCallCount);
-        Assert.Equal(
-            Path.Combine(workspace.InstallRoot, "QQ.exe"),
-            workspace.Runtime.StartedQqExecutablePath);
-        Assert.Contains("重新启动", result.Message);
+        Assert.Equal(0, workspace.Runtime.StartQqCallCount);
+        Assert.Contains("保持关闭", result.Message);
+        Assert.Contains("启动 QQ", result.Message);
     }
 
     /// <summary>
     /// Verifies a failed QQ shutdown leaves every target untouched and never starts a second QQ instance.
     /// </summary>
     [Fact]
-    public async Task CloseQqInstallAndRestartAsync_WhenShutdownFails_DoesNotModifyFiles()
+    public async Task CloseQqAndInstallAsync_WhenShutdownFails_DoesNotModifyFiles()
     {
         using var workspace = new TestWorkspace();
         var targetPath = workspace.CreateInstall("current").Single();
@@ -580,7 +904,7 @@ public sealed class AntiRecallServiceTests
         workspace.Runtime.StopQqSucceeds = false;
         var service = workspace.CreateService();
 
-        var result = await service.CloseQqInstallAndRestartAsync(
+        var result = await service.CloseQqAndInstallAsync(
             workspace.InstallRoot,
             TestContext.Current.CancellationToken);
 
@@ -596,7 +920,7 @@ public sealed class AntiRecallServiceTests
     /// Verifies an unverified installation root is rejected before any QQ process is closed.
     /// </summary>
     [Fact]
-    public async Task CloseQqInstallAndRestartAsync_WhenInstallRootIsUnverified_DoesNotCloseQq()
+    public async Task CloseQqAndInstallAsync_WhenInstallRootIsUnverified_DoesNotCloseQq()
     {
         using var workspace = new TestWorkspace();
         var targetPath = workspace.CreateInstall("current").Single();
@@ -605,7 +929,7 @@ public sealed class AntiRecallServiceTests
         workspace.Runtime.QqRunning = true;
         var service = workspace.CreateService();
 
-        var result = await service.CloseQqInstallAndRestartAsync(
+        var result = await service.CloseQqAndInstallAsync(
             workspace.InstallRoot,
             TestContext.Current.CancellationToken);
 
@@ -617,53 +941,149 @@ public sealed class AntiRecallServiceTests
     }
 
     /// <summary>
-    /// Verifies QQ is restored even when transactional installation fails and rolls every target back.
+    /// Verifies QQ remains stopped when transactional installation fails and rolls every target back.
     /// </summary>
     [Fact]
-    public async Task CloseQqInstallAndRestartAsync_WhenInstallFails_StillRestartsQq()
+    public async Task CloseQqAndInstallAsync_WhenInstallFails_LeavesQqStopped()
     {
         using var workspace = new TestWorkspace();
         workspace.CreateInstall("current", "ready");
         workspace.Runtime.QqRunning = true;
         var service = workspace.CreateService(new FailOnSecondReplacement());
 
-        var result = await service.CloseQqInstallAndRestartAsync(
-            workspace.InstallRoot,
-            TestContext.Current.CancellationToken);
-
-        Assert.False(result.Succeeded);
-        Assert.True(result.Scan.IsQqRunning);
-        Assert.All(result.Scan.Targets, target => Assert.Equal(TargetPatchState.ReadyToInstall, target.State));
-        Assert.Equal(1, workspace.Runtime.StartQqCallCount);
-        Assert.Contains("已回滚", result.Message);
-        Assert.Contains("重新启动", result.Message);
-    }
-
-    /// <summary>
-    /// Verifies a restart failure reports partial completion while preserving the successfully installed target.
-    /// </summary>
-    [Fact]
-    public async Task CloseQqInstallAndRestartAsync_WhenRestartFails_ReportsPartialCompletion()
-    {
-        using var workspace = new TestWorkspace();
-        workspace.CreateInstall("current");
-        workspace.Runtime.QqRunning = true;
-        workspace.Runtime.StartQqSucceeds = false;
-        var service = workspace.CreateService();
-
-        var result = await service.CloseQqInstallAndRestartAsync(
+        var result = await service.CloseQqAndInstallAsync(
             workspace.InstallRoot,
             TestContext.Current.CancellationToken);
 
         Assert.False(result.Succeeded);
         Assert.False(result.Scan.IsQqRunning);
-        Assert.Equal(TargetPatchState.Installed, Assert.Single(result.Scan.Targets).State);
-        Assert.Equal(1, workspace.Runtime.StartQqCallCount);
-        Assert.Contains("未能自动重启", result.Message);
+        Assert.All(result.Scan.Targets, target => Assert.Equal(TargetPatchState.ReadyToInstall, target.State));
+        Assert.Equal(0, workspace.Runtime.StartQqCallCount);
+        Assert.Contains("已回滚", result.Message);
+        Assert.Contains("保持关闭", result.Message);
     }
 
     /// <summary>
-    /// Verifies non-Windows environments expose scan status but reject every write operation.
+    /// Verifies the dedicated close step leaves all files untouched and does not launch QQ.
+    /// </summary>
+    [Fact]
+    public async Task CloseQqAsync_ClosesRunningQqWithoutModifyingTargets()
+    {
+        using var workspace = new TestWorkspace();
+        var targetPath = workspace.CreateInstall("current").Single();
+        var originalBytes = File.ReadAllBytes(targetPath);
+        workspace.Runtime.QqRunning = true;
+        var service = workspace.CreateService();
+
+        var result = await service.CloseQqAsync(
+            workspace.InstallRoot,
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.Succeeded);
+        Assert.False(result.Scan.IsQqRunning);
+        Assert.Equal(TargetPatchState.ReadyToInstall, Assert.Single(result.Scan.Targets).State);
+        Assert.Equal(originalBytes, File.ReadAllBytes(targetPath));
+        Assert.Equal(1, workspace.Runtime.StopQqCallCount);
+        Assert.Equal(0, workspace.Runtime.StartQqCallCount);
+    }
+
+    /// <summary>
+    /// Verifies the guarded launch only starts a fully patched installation at its verified executable path.
+    /// </summary>
+    [Fact]
+    public async Task LaunchQqAsync_WhenPatchIsInstalled_StartsVerifiedExecutable()
+    {
+        using var workspace = new TestWorkspace();
+        workspace.CreateInstall("current");
+        var service = workspace.CreateService();
+        await service.InstallAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
+
+        var scan = await service.ScanAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
+        var result = await service.LaunchQqAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
+
+        Assert.True(scan.CanLaunchQq);
+        Assert.True(result.Succeeded);
+        Assert.Equal(1, workspace.Runtime.StartQqCallCount);
+        Assert.Equal(workspace.InstallRoot, workspace.Runtime.StartedQqExecutablePath);
+        Assert.Contains("已启动", result.Message);
+    }
+
+    /// <summary>
+    /// Verifies a process launch failure is reported without claiming QQ started.
+    /// </summary>
+    [Fact]
+    public async Task LaunchQqAsync_WhenProcessStartFails_ReportsFailure()
+    {
+        using var workspace = new TestWorkspace();
+        workspace.CreateInstall("current");
+        var service = workspace.CreateService();
+        await service.InstallAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
+        workspace.Runtime.StartQqSucceeds = false;
+
+        var result = await service.LaunchQqAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(1, workspace.Runtime.StartQqCallCount);
+        Assert.Contains("启动失败", result.Message);
+    }
+
+    /// <summary>
+    /// Verifies QQ is never launched before the anti-recall patch has been completely installed.
+    /// </summary>
+    [Fact]
+    public async Task LaunchQqAsync_WhenPatchIsNotInstalled_IsRejected()
+    {
+        using var workspace = new TestWorkspace();
+        workspace.CreateInstall("current");
+        var service = workspace.CreateService();
+
+        var result = await service.LaunchQqAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(0, workspace.Runtime.StartQqCallCount);
+        Assert.Contains("尚未完整安装", result.Message);
+    }
+
+    /// <summary>
+    /// Verifies an externally started QQ instance is never duplicated by the launch action.
+    /// </summary>
+    [Fact]
+    public async Task LaunchQqAsync_WhenQqIsAlreadyRunning_DoesNotStartAnotherProcess()
+    {
+        using var workspace = new TestWorkspace();
+        workspace.CreateInstall("current");
+        var service = workspace.CreateService();
+        await service.InstallAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
+        workspace.Runtime.QqRunning = true;
+
+        var result = await service.LaunchQqAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(0, workspace.Runtime.StartQqCallCount);
+        Assert.Contains("已在运行", result.Message);
+    }
+
+    /// <summary>
+    /// Verifies the launch action rejects a patched installation whose executable disappeared.
+    /// </summary>
+    [Fact]
+    public async Task LaunchQqAsync_WhenExecutableIsMissing_IsRejected()
+    {
+        using var workspace = new TestWorkspace();
+        workspace.CreateInstall("current");
+        var service = workspace.CreateService();
+        await service.InstallAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
+        File.Delete(Path.Combine(workspace.InstallRoot, "QQ.exe"));
+
+        var result = await service.LaunchQqAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(0, workspace.Runtime.StartQqCallCount);
+        Assert.Contains("QQ 程序文件", result.Message);
+    }
+
+    /// <summary>
+    /// Verifies unsupported platforms reject every write operation.
     /// </summary>
     [Fact]
     public async Task Operations_RejectUnsupportedPlatform()
@@ -812,6 +1232,101 @@ internal sealed class TestWorkspace : IDisposable
     }
 
     /// <summary>
+    /// Creates a Linux QQ layout with the single wrapper path every supported package installs.
+    /// </summary>
+    internal string CreateLinuxInstall(string version)
+    {
+        var appDirectory = Path.Combine(InstallRoot, "resources", "app");
+        Directory.CreateDirectory(appDirectory);
+        File.WriteAllBytes(Path.Combine(InstallRoot, "qq"), []);
+        File.WriteAllText(
+            Path.Combine(appDirectory, "package.json"),
+            JsonSerializer.Serialize(new { name = "QQ", version }));
+        var targetPath = Path.Combine(appDirectory, "wrapper.node");
+        File.WriteAllBytes(targetPath, TestBinary.CreateLinuxOriginal());
+        return targetPath;
+    }
+
+    /// <summary>
+    /// Creates a synthetic macOS QQ.app bundle with one configured Intel wrapper target.
+    /// </summary>
+    internal string CreateMacInstall(string version)
+    {
+        var executableDirectory = Path.Combine(InstallRoot, "Contents", "MacOS");
+        var appDirectory = Path.Combine(InstallRoot, "Contents", "Resources", "app");
+        Directory.CreateDirectory(executableDirectory);
+        Directory.CreateDirectory(appDirectory);
+        File.WriteAllBytes(Path.Combine(executableDirectory, "QQ"), []);
+        File.WriteAllText(
+            Path.Combine(appDirectory, "package.json"),
+            JsonSerializer.Serialize(new { name = "QQ", version }));
+        var targetPath = Path.Combine(appDirectory, "wrapper.node");
+        File.WriteAllBytes(targetPath, TestBinary.CreateMacOriginal());
+        return targetPath;
+    }
+
+    /// <summary>
+    /// Creates a synthetic macOS QQ.app bundle carrying the arm64 wrapper layout.
+    /// </summary>
+    internal string CreateMacArm64Install(string version)
+    {
+        var executableDirectory = Path.Combine(InstallRoot, "Contents", "MacOS");
+        var appDirectory = Path.Combine(InstallRoot, "Contents", "Resources", "app");
+        Directory.CreateDirectory(executableDirectory);
+        Directory.CreateDirectory(appDirectory);
+        File.WriteAllBytes(Path.Combine(executableDirectory, "QQ"), []);
+        File.WriteAllText(
+            Path.Combine(appDirectory, "package.json"),
+            JsonSerializer.Serialize(new { name = "QQ", version }));
+        var targetPath = Path.Combine(appDirectory, "wrapper.node");
+        File.WriteAllBytes(targetPath, TestBinary.CreateMacArm64Original());
+        return targetPath;
+    }
+
+    /// <summary>
+    /// Creates a macOS QQ hot-update wrapper and selects it through the sandbox config.
+    /// </summary>
+    internal string CreateMacHotUpdate(string version)
+    {
+        ConfigureMacHotUpdate(version, createWrapper: true);
+        return Path.Combine(
+            Root,
+            "mac-user-data",
+            "versions",
+            version,
+            "QQUpdate.app",
+            "Contents",
+            "Resources",
+            "app",
+            "wrapper.node");
+    }
+
+    /// <summary>
+    /// Writes macOS QQ hot-update config and optionally creates its versioned wrapper.
+    /// </summary>
+    internal string ConfigureMacHotUpdate(string version, bool createWrapper)
+    {
+        var versionsRoot = Path.Combine(Root, "mac-user-data", "versions");
+        Directory.CreateDirectory(versionsRoot);
+        File.WriteAllText(
+            Path.Combine(versionsRoot, "config.json"),
+            JsonSerializer.Serialize(new { baseVersion = "7.0.2-53644", curVersion = version }));
+        Runtime.MacVersionRoots.Add(versionsRoot);
+
+        if (createWrapper)
+        {
+            var appDirectory = Path.Combine(versionsRoot, version, "QQUpdate.app", "Contents", "Resources", "app");
+            Directory.CreateDirectory(appDirectory);
+            File.WriteAllText(
+                Path.Combine(appDirectory, "package.json"),
+                JsonSerializer.Serialize(new { name = "QQ", version }));
+            File.WriteAllBytes(Path.Combine(appDirectory, "wrapper.node"), TestBinary.CreateMacOriginal());
+        }
+
+        return versionsRoot;
+    }
+
+    /// <summary>
     /// Creates one version directory without changing config.json.
     /// </summary>
     internal string CreateUnconfiguredVersion(string version)
@@ -828,15 +1343,82 @@ internal sealed class TestWorkspace : IDisposable
     /// </summary>
     internal (string TargetPath, byte[] Original, string BackupId) CreateLegacyInstalledWithBackup(string version)
     {
+        return CreatePatchedWindowsInstalledWithBackup(
+            version,
+            PatchCatalog.LegacyDefinitions,
+            PatchCatalog.LegacyProfile,
+            "legacy-0.0.1-backup");
+    }
+
+    /// <summary>
+    /// Creates the previous Windows preview patch and the exact original backup required to upgrade it.
+    /// </summary>
+    internal (string TargetPath, byte[] Original, string BackupId)
+        CreatePreviousWindowsInstalledWithBackup(string version)
+    {
+        return CreatePatchedWindowsInstalledWithBackup(
+            version,
+            PatchCatalog.PreviousWindowsProfile.Definitions,
+            PatchCatalog.PreviousWindowsProfile,
+            "windows-preview-0.0.5-backup");
+    }
+
+    private (string TargetPath, byte[] Original, string BackupId)
+        CreatePatchedWindowsInstalledWithBackup(
+            string version,
+            IReadOnlyList<PatchDefinition> definitions,
+            PatchProfile profile,
+            string backupId)
+    {
         var targetPath = CreateInstall(version).Single();
+        var original = File.ReadAllBytes(targetPath);
+        var patched = TestBinary.ApplyDefinitions(original, definitions, profile);
+        File.WriteAllBytes(targetPath, patched);
+
+        var backupDirectory = Path.Combine(BackupRoot, backupId);
+        var filesDirectory = Path.Combine(backupDirectory, "files");
+        Directory.CreateDirectory(filesDirectory);
+        File.WriteAllBytes(Path.Combine(filesDirectory, "000.wrapper.node"), original);
+        var manifest = new
+        {
+            SchemaVersion = 1,
+            BackupId = backupId,
+            CreatedUtc = Runtime.UtcNowValue.AddMinutes(-1),
+            InstallRoot,
+            Targets = new[]
+            {
+                new
+                {
+                    Version = version,
+                    RelativePath = Path.GetRelativePath(InstallRoot, targetPath).Replace('\\', '/'),
+                    BackupFileName = "files/000.wrapper.node",
+                    OriginalSha256 = Convert.ToHexString(SHA256.HashData(original)),
+                    PatchedSha256 = Convert.ToHexString(SHA256.HashData(patched)),
+                },
+            },
+        };
+        File.WriteAllText(
+            Path.Combine(backupDirectory, "manifest.json"),
+            JsonSerializer.Serialize(manifest));
+
+        return (targetPath, original, backupId);
+    }
+
+    /// <summary>
+    /// Creates the previous macOS patch and the exact original backup required to upgrade it.
+    /// </summary>
+    internal (string TargetPath, byte[] Original, string BackupId) CreateMacLegacyInstalledWithBackup(
+        string version)
+    {
+        var targetPath = CreateMacInstall(version);
         var original = File.ReadAllBytes(targetPath);
         var patched = TestBinary.ApplyDefinitions(
             original,
-            PatchCatalog.LegacyDefinitions,
-            PatchCatalog.LegacyProfile);
+            PatchCatalog.MacLegacyDefinitions,
+            PatchCatalog.MacLegacyProfile);
         File.WriteAllBytes(targetPath, patched);
 
-        const string backupId = "legacy-0.0.1-backup";
+        const string backupId = "mac-preview-0.0.4-backup";
         var backupDirectory = Path.Combine(BackupRoot, backupId);
         var filesDirectory = Path.Combine(backupDirectory, "files");
         Directory.CreateDirectory(filesDirectory);
@@ -899,6 +1481,127 @@ internal sealed class TestWorkspace : IDisposable
 /// </summary>
 internal static class TestBinary
 {
+    /// <summary>
+    /// Creates the verified arm64 macOS helper anchor and every server-notification call that reaches it.
+    /// </summary>
+    internal static byte[] CreateMacArm64Original()
+    {
+        var bytes = new List<byte>(Enumerable.Repeat((byte)0xCC, 32));
+
+        var definitions = PatchCatalog.MacArm64CallDefinitions;
+        var counts = PatchCatalog.MacArm64Profiles[0].ExpectedMatchCounts;
+        var siteOffsets = new List<int>();
+        for (var index = 0; index < definitions.Count; index++)
+        {
+            for (var match = 0; match < counts[index]; match++)
+            {
+                var start = bytes.Count;
+                bytes.AddRange(Materialize(definitions[index].OriginalPattern));
+                siteOffsets.Add(start + definitions[index].PatchOffset);
+                bytes.AddRange(Enumerable.Repeat((byte)0xCC, 32));
+            }
+        }
+
+        // The anchor follows the call sites so every synthetic branch is a forward jump.
+        var anchorOffset = bytes.Count;
+        bytes.AddRange(Materialize(PatchCatalog.MacArm64NormalRecallFunctionAnchor));
+        bytes.AddRange(Enumerable.Repeat((byte)0xCC, 32));
+
+        var content = bytes.ToArray();
+        foreach (var site in siteOffsets)
+        {
+            var word = 0x94000000u | ((uint)((anchorOffset - site) / 4) & 0x03FFFFFFu);
+            BinaryPrimitives.WriteUInt32LittleEndian(content.AsSpan(site, 4), word);
+        }
+
+        return content;
+    }
+
+    /// <summary>
+    /// Creates the verified macOS helper anchor, every server-notification call, and five traceless-recall guards.
+    /// </summary>
+    internal static byte[] CreateMacOriginal()
+    {
+        var bytes = new List<byte>(Enumerable.Repeat((byte)0xCC, 32));
+        var anchorOffset = bytes.Count;
+        bytes.AddRange(Materialize(PatchCatalog.MacNormalRecallFunctionAnchor));
+        bytes.AddRange(Enumerable.Repeat((byte)0xCC, 32));
+
+        var callOffsets = new List<int>();
+        for (var index = 0; index < PatchCatalog.MacNormalRecallCallDefinitions.Count; index++)
+        {
+            var definition = PatchCatalog.MacNormalRecallCallDefinitions[index];
+            for (var match = 0; match < PatchCatalog.MacProfiles[0].ExpectedMatchCounts[index]; match++)
+            {
+                bytes.AddRange(Materialize(definition.OriginalPattern));
+                callOffsets.Add(bytes.Count - definition.OriginalPattern.Length + definition.PatchOffset);
+                bytes.AddRange(Enumerable.Repeat((byte)0xCC, 32));
+            }
+        }
+
+        var legacyDefinition = PatchCatalog.MacLegacyDefinitions[0];
+        bytes.AddRange(Materialize(legacyDefinition.OriginalPattern));
+        callOffsets.Add(bytes.Count - legacyDefinition.OriginalPattern.Length + legacyDefinition.PatchOffset);
+        bytes.AddRange(Enumerable.Repeat((byte)0xCC, 32));
+
+        var tracelessDefinition = PatchCatalog.MacDefinitions[^1];
+        for (var index = 0; index < PatchCatalog.MacProfiles[0].ExpectedMatchCounts[^1]; index++)
+        {
+            bytes.AddRange(Materialize(tracelessDefinition.OriginalPattern));
+            bytes.AddRange(Enumerable.Repeat((byte)0xCC, 32));
+        }
+
+        var content = bytes.ToArray();
+        foreach (var callOffset in callOffsets)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(
+                content.AsSpan(callOffset + 1, sizeof(int)),
+                anchorOffset - (callOffset + 5));
+        }
+
+        return content;
+    }
+
+    /// <summary>
+    /// Creates the verified Linux helper anchor, its server-notification calls, and the traceless-recall guards.
+    /// </summary>
+    internal static byte[] CreateLinuxOriginal()
+    {
+        var bytes = new List<byte>(Enumerable.Repeat((byte)0xCC, 32));
+        var anchorOffset = bytes.Count;
+        bytes.AddRange(Materialize(PatchCatalog.LinuxNormalRecallFunctionAnchor));
+        bytes.AddRange(Enumerable.Repeat((byte)0xCC, 32));
+
+        var callOffsets = new List<int>();
+        for (var index = 0; index < PatchCatalog.LinuxNormalRecallCallDefinitions.Count; index++)
+        {
+            var definition = PatchCatalog.LinuxNormalRecallCallDefinitions[index];
+            for (var match = 0; match < PatchCatalog.LinuxProfiles[0].ExpectedMatchCounts[index]; match++)
+            {
+                bytes.AddRange(Materialize(definition.OriginalPattern));
+                callOffsets.Add(bytes.Count - definition.OriginalPattern.Length + definition.PatchOffset);
+                bytes.AddRange(Enumerable.Repeat((byte)0xCC, 32));
+            }
+        }
+
+        var traceless = PatchCatalog.LinuxDefinitions[^1];
+        for (var index = 0; index < PatchCatalog.LinuxProfiles[0].ExpectedMatchCounts[^1]; index++)
+        {
+            bytes.AddRange(Materialize(traceless.OriginalPattern));
+            bytes.AddRange(Enumerable.Repeat((byte)0xCC, 32));
+        }
+
+        var content = bytes.ToArray();
+        foreach (var callOffset in callOffsets)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(
+                content.AsSpan(callOffset + 1, sizeof(int)),
+                anchorOffset - (callOffset + 5));
+        }
+
+        return content;
+    }
+
     /// <summary>
     /// Creates an original-state file with padding around each requested signature.
     /// </summary>
@@ -968,7 +1671,14 @@ internal static class TestBinary
 
             foreach (var match in matches)
             {
-                definition.Replacement.CopyTo(patched, match + definition.PatchOffset);
+                for (var index = 0; index < definition.ReplacementPattern.Length; index++)
+                {
+                    var value = definition.ReplacementPattern[index];
+                    if (value.HasValue)
+                    {
+                        patched[match + definition.PatchOffset + index] = value.Value;
+                    }
+                }
             }
         }
 
@@ -992,7 +1702,26 @@ internal sealed class TestRuntime : IAntiRecallRuntime
     /// <summary>
     /// Controls the platform support value returned to the service.
     /// </summary>
-    internal bool PlatformIsWindows { get; set; } = true;
+    internal bool PlatformIsWindows
+    {
+        get => Platform == QqPlatform.Windows;
+        set => Platform = value ? QqPlatform.Windows : QqPlatform.Unsupported;
+    }
+
+    /// <summary>
+    /// Controls the QQ layout and native path semantics used by the service.
+    /// </summary>
+    public QqPlatform Platform { get; set; } = QqPlatform.Windows;
+
+    /// <summary>
+    /// Controls the instruction set the service plans against.
+    /// </summary>
+    public QqArchitecture Architecture { get; set; } = QqArchitecture.X86_64;
+
+    /// <summary>
+    /// Controls whether the simulated CPU architecture has a verified patch layout.
+    /// </summary>
+    public bool IsPatchArchitectureSupported { get; set; } = true;
 
     /// <summary>
     /// Controls whether write operations observe an active QQ process.
@@ -1028,11 +1757,6 @@ internal sealed class TestRuntime : IAntiRecallRuntime
     /// Holds discovery candidates in their expected priority order.
     /// </summary>
     internal List<string> Candidates { get; } = [];
-
-    /// <summary>
-    /// Returns the controlled platform support value.
-    /// </summary>
-    public bool IsWindows => PlatformIsWindows;
 
     /// <summary>
     /// Returns the isolated local application data directory for this test.
@@ -1075,16 +1799,35 @@ internal sealed class TestRuntime : IAntiRecallRuntime
     /// <summary>
     /// Records the verified executable path and marks the simulated QQ process as running.
     /// </summary>
-    public void StartQq(string executablePath)
+    public void StartQq(string executablePath, bool useRosetta)
+    {
+        LastStartUsedRosetta = useRosetta;
+        StartQqCore(executablePath);
+    }
+
+    /// <summary>
+    /// Gets whether the last simulated launch asked for Rosetta.
+    /// </summary>
+    internal bool LastStartUsedRosetta { get; private set; }
+
+    private void StartQqCore(string executablePath)
     {
         StartQqCallCount++;
         if (!StartQqSucceeds)
         {
-            throw new InvalidOperationException("Injected QQ restart failure.");
+            throw new InvalidOperationException("Injected QQ launch failure.");
         }
 
         StartedQqExecutablePath = executablePath;
         QqRunning = true;
+    }
+
+    /// <summary>
+    /// Records macOS code-signature refreshes without invoking platform tools.
+    /// </summary>
+    public void RefreshMacCodeSignature(string wrapperPath)
+    {
+        MacCodeSignatureRefreshPaths.Add(wrapperPath);
     }
 
     /// <summary>
@@ -1094,6 +1837,24 @@ internal sealed class TestRuntime : IAntiRecallRuntime
     {
         return Candidates;
     }
+
+    /// <summary>
+    /// Returns macOS version roots supplied by the current test.
+    /// </summary>
+    public IEnumerable<string> EnumerateMacVersionRoots()
+    {
+        return MacVersionRoots;
+    }
+
+    /// <summary>
+    /// Holds macOS user-data version roots in discovery priority order.
+    /// </summary>
+    internal List<string> MacVersionRoots { get; } = [];
+
+    /// <summary>
+    /// Holds wrapper paths whose macOS code signatures were refreshed.
+    /// </summary>
+    internal List<string> MacCodeSignatureRefreshPaths { get; } = [];
 }
 
 /// <summary>
@@ -1170,6 +1931,28 @@ internal sealed class SwapDestinationBeforeFirstReplacement : IAtomicFileReplace
             _hasSwapped = true;
         }
 
+        _inner.Replace(source, destination, rollbackPath);
+    }
+}
+
+/// <summary>
+/// Records rollback destinations while delegating atomic replacements to the real filesystem primitive.
+/// </summary>
+internal sealed class RecordingFileReplacer : IAtomicFileReplacer
+{
+    private readonly SystemAtomicFileReplacer _inner = new();
+
+    /// <summary>
+    /// Gets every rollback destination observed during the test operation.
+    /// </summary>
+    internal List<string> RollbackPaths { get; } = [];
+
+    /// <summary>
+    /// Records the rollback destination and performs the real atomic replacement.
+    /// </summary>
+    public void Replace(string source, string destination, string rollbackPath)
+    {
+        RollbackPaths.Add(rollbackPath);
         _inner.Replace(source, destination, rollbackPath);
     }
 }

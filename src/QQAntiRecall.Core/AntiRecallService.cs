@@ -10,6 +10,10 @@ namespace QQAntiRecall.Core;
 public sealed partial class AntiRecallService : IAntiRecallService
 {
     private const int BackupSchemaVersion = 1;
+    private const string MacBundleWrapperRelativePath = "Contents/Resources/app/wrapper.node";
+    private const string LinuxWrapperRelativePath = "resources/app/wrapper.node";
+    private const string MacUpdateBundleName = "QQUpdate.app";
+    private const string MacUpdateRelativePathPrefix = "QQUserData/versions";
     private static readonly SemaphoreSlim OperationGate = new(1, 1);
 
     private readonly IAntiRecallRuntime _runtime;
@@ -42,17 +46,46 @@ public sealed partial class AntiRecallService : IAntiRecallService
     /// </summary>
     public string BackupDirectoryPath => _backupRoot;
 
+    private bool IsSupportedPlatform =>
+        _runtime.Platform is QqPlatform.Windows or QqPlatform.MacOS or QqPlatform.Linux &&
+        _runtime.IsPatchArchitectureSupported &&
+        ActivePlan is not null;
+
+    /// <summary>
+    /// Gets the verified plan that covers the running platform and instruction set.
+    /// </summary>
+    private PatchPlan? ActivePlan =>
+        PatchPlans.TryGet(_runtime.Platform, _runtime.Architecture, out var plan) && plan.IsVerified
+            ? plan
+            : null;
+
+    private bool IsMacOS => _runtime.Platform == QqPlatform.MacOS;
+
+    private bool IsLinux => _runtime.Platform == QqPlatform.Linux;
+
+    private bool UsesCaseSensitivePaths => IsMacOS || IsLinux;
+
+    private StringComparison PathComparison => UsesCaseSensitivePaths
+        ? StringComparison.Ordinal
+        : StringComparison.OrdinalIgnoreCase;
+
+    private StringComparer PathComparer => UsesCaseSensitivePaths
+        ? StringComparer.Ordinal
+        : StringComparer.OrdinalIgnoreCase;
+
+    private IReadOnlyList<PatchDefinition> ActiveDefinitions => ActivePlan?.Definitions ?? [];
+
     /// <summary>
     /// Finds the first verified QQ root, preferring registry locations over fixed-drive conventions.
     /// </summary>
     public string? FindInstallRoot()
     {
-        if (!_runtime.IsWindows)
+        if (!IsSupportedPlatform)
         {
             return null;
         }
 
-        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var visited = new HashSet<string>(PathComparer);
         foreach (var rawCandidate in _runtime.EnumerateInstallCandidates())
         {
             var candidate = NormalizeInstallCandidate(rawCandidate);
@@ -71,7 +104,7 @@ public sealed partial class AntiRecallService : IAntiRecallService
     }
 
     /// <summary>
-    /// Scans only configured current and ready QQ versions without writing files; non-Windows callers receive an unsupported result.
+    /// Scans configured targets without writing files and returns a platform-specific safe state.
     /// </summary>
     public async Task<AntiRecallScanResult> ScanAsync(
         string installRoot,
@@ -79,7 +112,7 @@ public sealed partial class AntiRecallService : IAntiRecallService
     {
         var normalizedRoot = NormalizeInstallRoot(installRoot);
         var isRunning = _runtime.IsQqRunning();
-        if (!_runtime.IsWindows)
+        if (!IsSupportedPlatform)
         {
             return new AntiRecallScanResult(
                 normalizedRoot,
@@ -89,7 +122,12 @@ public sealed partial class AntiRecallService : IAntiRecallService
                 LatestBackupId: null,
                 CanInstall: false,
                 CanRestore: false,
-                "当前平台仅支持扫描界面；wrapper.node 补丁暂仅支持 Windows QQ。");
+                _runtime.Platform switch
+                {
+                    QqPlatform.MacOS => "当前 Mac 架构暂未验证，未修改任何 QQ 文件。",
+                    QqPlatform.Linux => "当前 Linux 架构暂未验证（仅 x86_64 已验证），未修改任何 QQ 文件。",
+                    _ => "当前平台尚未验证，未修改任何 QQ 文件。",
+                });
         }
 
         var snapshotSet = await LoadTargetSnapshotsAsync(normalizedRoot, cancellationToken).ConfigureAwait(false);
@@ -102,6 +140,9 @@ public sealed partial class AntiRecallService : IAntiRecallService
         var allReady = results.Length > 0 && results.All(target => target.State == TargetPatchState.ReadyToInstall);
         var allInstalled = results.Length > 0 && results.All(target => target.State == TargetPatchState.Installed);
         var allLegacy = results.Length > 0 && results.All(target => target.State == TargetPatchState.LegacyInstalled);
+        var canLaunchQq = !isRunning
+            && allInstalled
+            && IsVerifiedInstallRoot(normalizedRoot);
         return new AntiRecallScanResult(
             normalizedRoot,
             IsPlatformSupported: true,
@@ -110,7 +151,8 @@ public sealed partial class AntiRecallService : IAntiRecallService
             compatibleBackup?.Manifest.BackupId,
             CanInstall: !isRunning && (allReady || (allLegacy && compatibleBackup is not null)),
             CanRestore: !isRunning && (allInstalled || allLegacy) && compatibleBackup is not null,
-            BuildScanSummary(results, snapshotSet.Error, isRunning, compatibleBackup is not null));
+            BuildScanSummary(results, snapshotSet.Error, isRunning, compatibleBackup is not null),
+            CanLaunchQq: canLaunchQq);
     }
 
     /// <summary>
@@ -169,7 +211,11 @@ public sealed partial class AntiRecallService : IAntiRecallService
                 if (legacyBackup is null)
                 {
                     var failedScan = await ScanAsync(initialScan.InstallRoot, cancellationToken).ConfigureAwait(false);
-                    return new PatchOperationResult(failedScan, "升级已拒绝：找不到与 0.0.1 补丁哈希匹配的原始备份。");
+                    return new PatchOperationResult(
+                        failedScan,
+                        IsMacOS
+                            ? "升级已拒绝：找不到与旧版 Mac 补丁匹配的原始备份。"
+                            : "升级已拒绝：找不到与 0.0.1 补丁哈希匹配的原始备份。");
                 }
 
                 try
@@ -234,8 +280,10 @@ public sealed partial class AntiRecallService : IAntiRecallService
             return new PatchOperationResult(
                 finalScan,
                 upgradesLegacy
-                    ? $"0.0.1 旧版补丁已升级，备份编号：{backup.Manifest.BackupId}。"
-                    : $"防撤回已安装，备份编号：{backup.Manifest.BackupId}。",
+                    ? IsMacOS
+                        ? "旧版 Mac 预览补丁已升级，原始文件已备份。"
+                        : "0.0.1 旧版补丁已升级，原始文件已备份。"
+                    : "防撤回已安装，原始文件已备份。",
                 Succeeded: true);
         }
         finally
@@ -245,9 +293,9 @@ public sealed partial class AntiRecallService : IAntiRecallService
     }
 
     /// <summary>
-    /// Validates the selected QQ root, closes QQ, installs through the normal transactional path, and restores the QQ session.
+    /// Validates the selected QQ root, closes QQ, and installs through the normal transactional path without relaunching it.
     /// </summary>
-    public async Task<PatchOperationResult> CloseQqInstallAndRestartAsync(
+    public async Task<PatchOperationResult> CloseQqAndInstallAsync(
         string installRoot,
         CancellationToken cancellationToken = default)
     {
@@ -261,7 +309,7 @@ public sealed partial class AntiRecallService : IAntiRecallService
         {
             return new PatchOperationResult(
                 initialScan,
-                "安装已拒绝：所选目录未通过 QQ.exe 和版本配置校验，因此不会关闭 QQ。");
+                "安装已拒绝：所选目录未通过 QQ 程序文件校验，因此不会关闭 QQ。");
         }
 
         var canInstallAfterStop = initialScan.Targets.Count > 0
@@ -284,51 +332,109 @@ public sealed partial class AntiRecallService : IAntiRecallService
                 "无法完全关闭 QQ，未修改任何文件。请手动退出 QQ 后重试。");
         }
 
-        string qqExecutablePath = Path.Combine(initialScan.InstallRoot, "QQ.exe");
-        PatchOperationResult installResult;
-        try
-        {
-            installResult = await InstallAsync(initialScan.InstallRoot, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception operationException)
-        {
-            try
-            {
-                EnsureQqIsRunning(qqExecutablePath);
-            }
-            catch (Exception restartException)
-            {
-                throw new InvalidOperationException(
-                    "安装中断，且 QQ 未能自动重新启动。",
-                    new AggregateException(operationException, restartException));
-            }
-
-            throw;
-        }
-
-        Exception? restartFailure = null;
-        try
-        {
-            EnsureQqIsRunning(qqExecutablePath);
-        }
-        catch (Exception exception)
-        {
-            restartFailure = exception;
-        }
-
-        var finalScan = await ScanAsync(initialScan.InstallRoot, cancellationToken).ConfigureAwait(false);
-        if (restartFailure is not null)
-        {
-            return new PatchOperationResult(
-                finalScan,
-                $"{installResult.Message} QQ 未能自动重启：{restartFailure.Message} 请手动启动 QQ。",
-                Succeeded: false);
-        }
-
+        var installResult = await InstallAsync(initialScan.InstallRoot, cancellationToken).ConfigureAwait(false);
         return new PatchOperationResult(
-            finalScan,
-            $"{installResult.Message} QQ 已重新启动。",
+            installResult.Scan,
+            installResult.Succeeded
+                ? $"{installResult.Message} QQ 已保持关闭，可点击“启动 QQ”。"
+                : $"{installResult.Message} QQ 已保持关闭，请检查问题后再启动。",
             installResult.Succeeded);
+    }
+
+    /// <summary>
+    /// Validates the selected QQ root and closes QQ without modifying any files.
+    /// </summary>
+    public async Task<QqCloseResult> CloseQqAsync(
+        string installRoot,
+        CancellationToken cancellationToken = default)
+    {
+        var initialScan = await ScanAsync(installRoot, cancellationToken).ConfigureAwait(false);
+        if (!initialScan.IsPlatformSupported)
+        {
+            return new QqCloseResult(
+                initialScan,
+                "关闭已拒绝：当前平台不支持管理 QQ 进程。");
+        }
+
+        if (!IsVerifiedInstallRoot(initialScan.InstallRoot))
+        {
+            return new QqCloseResult(
+                initialScan,
+                "关闭已拒绝：所选目录未通过 QQ 程序文件校验。");
+        }
+
+        if (!initialScan.IsQqRunning)
+        {
+            return new QqCloseResult(
+                initialScan,
+                "QQ 当前未运行，无需关闭。",
+                Succeeded: true);
+        }
+
+        bool stopped = await _runtime.StopQqAsync(cancellationToken).ConfigureAwait(false);
+        var finalScan = await ScanAsync(initialScan.InstallRoot, cancellationToken).ConfigureAwait(false);
+        return new QqCloseResult(
+            finalScan,
+            stopped && !finalScan.IsQqRunning
+                ? "QQ 已完全关闭，未修改任何 QQ 文件。"
+                : "无法完全关闭 QQ，未修改任何文件。请手动退出 QQ 后重试。",
+            stopped && !finalScan.IsQqRunning);
+    }
+
+    /// <summary>
+    /// Launches the verified QQ executable only after every configured target is fully patched and QQ is stopped.
+    /// </summary>
+    public async Task<QqLaunchResult> LaunchQqAsync(
+        string installRoot,
+        CancellationToken cancellationToken = default)
+    {
+        var scan = await ScanAsync(installRoot, cancellationToken).ConfigureAwait(false);
+        if (!scan.IsPlatformSupported)
+        {
+            return new QqLaunchResult("启动已拒绝：当前平台不支持启动 QQ。");
+        }
+
+        if (!IsVerifiedInstallRoot(scan.InstallRoot))
+        {
+            return new QqLaunchResult("启动已拒绝：所选目录未通过 QQ 程序文件校验。");
+        }
+
+        if (scan.IsQqRunning)
+        {
+            return new QqLaunchResult("QQ 已在运行，无需重复启动。", Succeeded: true);
+        }
+
+        if (scan.Targets.Count == 0
+            || scan.Targets.Any(target => target.State != TargetPatchState.Installed)
+            || !scan.CanLaunchQq)
+        {
+            return new QqLaunchResult("启动已拒绝：防撤回补丁尚未完整安装，或 QQ 程序已不存在。");
+        }
+
+        try
+        {
+            if (IsMacOS)
+            {
+                foreach (var target in scan.Targets)
+                {
+                    _runtime.RefreshMacCodeSignature(target.FilePath);
+                }
+            }
+
+            _runtime.StartQq(scan.InstallRoot, useRosetta: false);
+            await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken).ConfigureAwait(false);
+            if (!_runtime.IsQqRunning())
+            {
+                return new QqLaunchResult("QQ 启动后意外退出，请检查补丁或系统安全提示。");
+            }
+
+            return new QqLaunchResult("QQ 已启动。可发送测试消息，确认防撤回已经生效。", Succeeded: true);
+        }
+        catch (Exception exception) when (exception is
+            InvalidOperationException or IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            return new QqLaunchResult($"QQ 启动失败：{exception.Message}");
+        }
     }
 
     /// <summary>
@@ -404,7 +510,7 @@ public sealed partial class AntiRecallService : IAntiRecallService
 
             return new PatchOperationResult(
                 finalScan,
-                $"已从备份 {backup.Manifest.BackupId} 恢复原始文件。",
+                "已从校验备份恢复原始文件。",
                 Succeeded: true);
         }
         finally
@@ -624,7 +730,7 @@ public sealed partial class AntiRecallService : IAntiRecallService
     /// <summary>
     /// Validates the exact application-created directory layout, original hashes, and patch signatures before deletion is considered.
     /// </summary>
-    private static async Task<long?> TryMeasureManagedBackupAsync(
+    private async Task<long?> TryMeasureManagedBackupAsync(
         BackupCandidate backup,
         CancellationToken cancellationToken)
     {
@@ -647,13 +753,13 @@ public sealed partial class AntiRecallService : IAntiRecallService
 
             var childDirectories = Directory.EnumerateDirectories(backup.Directory).Select(Path.GetFullPath).ToArray();
             if (childDirectories.Length != 1
-                || !string.Equals(childDirectories[0], filesDirectory, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(childDirectories[0], filesDirectory, PathComparison)
                 || Directory.EnumerateDirectories(filesDirectory).Any())
             {
                 return null;
             }
 
-            var expectedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { manifestPath };
+            var expectedFiles = new HashSet<string>(PathComparer) { manifestPath };
             var seenTargets = new List<BackupTargetManifest>();
             foreach (var target in backup.Manifest.Targets)
             {
@@ -662,27 +768,20 @@ public sealed partial class AntiRecallService : IAntiRecallService
                     || !IsSafeVersionDirectoryName(target.Version)
                     || string.IsNullOrWhiteSpace(target.RelativePath)
                     || seenTargets.Any(existing =>
-                        string.Equals(existing.Version, target.Version, StringComparison.OrdinalIgnoreCase)
-                        && string.Equals(existing.RelativePath, target.RelativePath, StringComparison.OrdinalIgnoreCase)))
+                        string.Equals(existing.Version, target.Version, PathComparison)
+                        && string.Equals(existing.RelativePath, target.RelativePath, PathComparison)))
                 {
                     return null;
                 }
 
-                var expectedRelativePath = Path.Combine(
-                        "versions",
-                        target.Version,
-                        "resources",
-                        "app",
-                        "wrapper.node")
-                    .Replace('\\', '/');
-                if (!string.Equals(target.RelativePath, expectedRelativePath, StringComparison.OrdinalIgnoreCase))
+                if (!IsExpectedWrapperRelativePath(target.Version, target.RelativePath))
                 {
                     return null;
                 }
 
                 var backupFilePath = ResolveBackupFilePath(backup.Directory, target.BackupFileName);
                 if (backupFilePath is null
-                    || !string.Equals(Path.GetDirectoryName(backupFilePath), filesDirectory, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(Path.GetDirectoryName(backupFilePath), filesDirectory, PathComparison)
                     || !File.Exists(backupFilePath)
                     || (File.GetAttributes(backupFilePath) & FileAttributes.ReparsePoint) != 0
                     || !expectedFiles.Add(Path.GetFullPath(backupFilePath)))
@@ -712,6 +811,10 @@ public sealed partial class AntiRecallService : IAntiRecallService
                     && !string.Equals(
                         ComputeSha256(ApplyPatchProfile(content, PatchCatalog.LegacyProfile)),
                         target.PatchedSha256,
+                        StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(
+                        ComputeSha256(ApplyPatchProfile(content, PatchCatalog.PreviousWindowsProfile)),
+                        target.PatchedSha256,
                         StringComparison.OrdinalIgnoreCase))
                 {
                     return null;
@@ -723,7 +826,7 @@ public sealed partial class AntiRecallService : IAntiRecallService
             var actualFiles = Directory.EnumerateFiles(backup.Directory)
                 .Concat(Directory.EnumerateFiles(filesDirectory))
                 .Select(Path.GetFullPath)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                .ToHashSet(PathComparer);
             if (!expectedFiles.SetEquals(actualFiles))
             {
                 return null;
@@ -744,7 +847,7 @@ public sealed partial class AntiRecallService : IAntiRecallService
     /// <summary>
     /// Determines whether a manifest names exactly the configured current and ready QQ target set.
     /// </summary>
-    private static bool HasExactTargetSet(
+    private bool HasExactTargetSet(
         IReadOnlyList<BackupTargetManifest> manifestTargets,
         IReadOnlyList<ConfiguredTarget> configuredTargets)
     {
@@ -806,7 +909,7 @@ public sealed partial class AntiRecallService : IAntiRecallService
     /// <summary>
     /// Checks whether a backup manifest was created for the exact hashes currently installed in every target.
     /// </summary>
-    private static bool HasLivePatchedHashes(
+    private bool HasLivePatchedHashes(
         BackupManifest manifest,
         IReadOnlyList<TargetSnapshot> liveSnapshots)
     {
@@ -818,9 +921,7 @@ public sealed partial class AntiRecallService : IAntiRecallService
         foreach (var snapshot in liveSnapshots)
         {
             var target = FindUniqueManifestTarget(manifest.Targets, snapshot.Target);
-            if (target is null
-                || string.IsNullOrWhiteSpace(snapshot.Result.Sha256)
-                || !string.Equals(target.PatchedSha256, snapshot.Result.Sha256, StringComparison.OrdinalIgnoreCase))
+            if (target is null || !IsCompatibleLivePatchedTarget(target, snapshot))
             {
                 return false;
             }
@@ -830,9 +931,29 @@ public sealed partial class AntiRecallService : IAntiRecallService
     }
 
     /// <summary>
+    /// Accepts macOS re-signed patch hashes only when the live target remains fully installed.
+    /// </summary>
+    private bool IsCompatibleLivePatchedTarget(
+        BackupTargetManifest manifestTarget,
+        TargetSnapshot snapshot)
+    {
+        if (string.IsNullOrWhiteSpace(snapshot.Result.Sha256))
+        {
+            return false;
+        }
+
+        return string.Equals(
+                manifestTarget.PatchedSha256,
+                snapshot.Result.Sha256,
+                StringComparison.OrdinalIgnoreCase)
+            || (IsMacOS
+                && snapshot.Result.State is TargetPatchState.Installed or TargetPatchState.LegacyInstalled);
+    }
+
+    /// <summary>
     /// Loads configured target paths and captures their exact bytes and signature state.
     /// </summary>
-    private static async Task<TargetSnapshotSet> LoadTargetSnapshotsAsync(
+    private async Task<TargetSnapshotSet> LoadTargetSnapshotsAsync(
         string installRoot,
         CancellationToken cancellationToken)
     {
@@ -887,26 +1008,25 @@ public sealed partial class AntiRecallService : IAntiRecallService
     }
 
     /// <summary>
-    /// Starts the verified QQ executable only when no QQ process is already visible.
-    /// </summary>
-    private void EnsureQqIsRunning(string executablePath)
-    {
-        if (!_runtime.IsQqRunning())
-        {
-            _runtime.StartQq(executablePath);
-        }
-    }
-
-    /// <summary>
     /// Reads only curVersion and readyVersion and maps each unique non-empty value to wrapper.node.
     /// </summary>
-    private static async Task<ConfiguredTargetSet> ReadConfiguredTargetsAsync(
+    private async Task<ConfiguredTargetSet> ReadConfiguredTargetsAsync(
         string installRoot,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(installRoot))
         {
             return new ConfiguredTargetSet([], "QQ 安装目录为空。");
+        }
+
+        if (IsMacOS)
+        {
+            return await ReadMacConfiguredTargetAsync(installRoot, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (IsLinux)
+        {
+            return await ReadLinuxConfiguredTargetAsync(installRoot, cancellationToken).ConfigureAwait(false);
         }
 
         var versionsRoot = Path.Combine(installRoot, "versions");
@@ -944,6 +1064,191 @@ public sealed partial class AntiRecallService : IAntiRecallService
             return new ConfiguredTargetSet([], $"无法解析 versions/config.json：{exception.Message}");
         }
     }
+
+    /// <summary>
+    /// Selects the single Linux wrapper that every supported package layout installs.
+    /// </summary>
+    private static async Task<ConfiguredTargetSet> ReadLinuxConfiguredTargetAsync(
+        string installRoot,
+        CancellationToken cancellationToken)
+    {
+        var appDirectory = Path.Combine(installRoot, "resources", "app");
+        var wrapperPath = Path.Combine(appDirectory, "wrapper.node");
+        if (!File.Exists(wrapperPath))
+        {
+            return new ConfiguredTargetSet([], "未找到 resources/app/wrapper.node。");
+        }
+
+        var version = await ReadPackageVersionAsync(
+            Path.Combine(appDirectory, "package.json"),
+            cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(version) || !IsSafeVersionDirectoryName(version))
+        {
+            return new ConfiguredTargetSet([], "QQ package.json 中没有可用的版本号。");
+        }
+
+        return new ConfiguredTargetSet(
+            [new ConfiguredTarget(version, wrapperPath, LinuxWrapperRelativePath, IsValid: true)],
+            Error: null);
+    }
+
+    /// <summary>
+    /// Selects the macOS wrapper that QQ currently executes, including a downloaded hot-update bundle.
+    /// </summary>
+    private async Task<ConfiguredTargetSet> ReadMacConfiguredTargetAsync(
+        string installRoot,
+        CancellationToken cancellationToken)
+    {
+        var bundleResources = Path.Combine(installRoot, "Contents", "Resources", "app");
+        var bundleTargetPath = Path.Combine(bundleResources, "wrapper.node");
+        var packagePath = Path.Combine(bundleResources, "package.json");
+        if (!File.Exists(packagePath))
+        {
+            return new ConfiguredTargetSet([], "未找到 QQ.app/Contents/Resources/app/package.json。");
+        }
+
+        try
+        {
+            string? bundleVersion = await ReadPackageVersionAsync(packagePath, cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(bundleVersion))
+            {
+                return new ConfiguredTargetSet([], "QQ package.json 中没有可用的版本号。");
+            }
+
+            foreach (var rawVersionsRoot in _runtime.EnumerateMacVersionRoots())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var versionsRoot = NormalizeInstallRoot(rawVersionsRoot);
+                var configPath = Path.Combine(versionsRoot, "config.json");
+                if (string.IsNullOrEmpty(versionsRoot) || !File.Exists(configPath))
+                {
+                    continue;
+                }
+
+                string? currentVersion = await ReadMacCurrentVersionAsync(configPath, cancellationToken).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(currentVersion))
+                {
+                    return new ConfiguredTargetSet([], "QQ versions/config.json 中没有可用的 curVersion。");
+                }
+
+                if (!IsSafeVersionDirectoryName(currentVersion))
+                {
+                    return new ConfiguredTargetSet([], "QQ versions/config.json 中的 curVersion 不是安全的目录名。");
+                }
+
+                var updateResources = Path.Combine(
+                    versionsRoot,
+                    currentVersion,
+                    MacUpdateBundleName,
+                    "Contents",
+                    "Resources",
+                    "app");
+                var updateTargetPath = Path.Combine(updateResources, "wrapper.node");
+                var updatePackagePath = Path.Combine(updateResources, "package.json");
+                if (File.Exists(updateTargetPath))
+                {
+                    string? updateVersion = await ReadPackageVersionAsync(
+                        updatePackagePath,
+                        cancellationToken).ConfigureAwait(false);
+                    if (string.IsNullOrWhiteSpace(updateVersion)
+                        || !string.Equals(updateVersion, currentVersion, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return new ConfiguredTargetSet([], "QQ 热更新目录的版本与 versions/config.json 不一致。");
+                    }
+
+                    return CreateMacTarget(updateVersion, updateTargetPath, isHotUpdate: true);
+                }
+
+                if (string.Equals(currentVersion, bundleVersion, StringComparison.OrdinalIgnoreCase))
+                {
+                    return CreateMacTarget(bundleVersion, bundleTargetPath, isHotUpdate: false);
+                }
+
+                return CreateMacTarget(currentVersion, updateTargetPath, isHotUpdate: true);
+            }
+
+            return CreateMacTarget(bundleVersion, bundleTargetPath, isHotUpdate: false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is
+            IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+        {
+            return new ConfiguredTargetSet([], $"无法解析 QQ package.json：{exception.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Reads the package version from a macOS QQ application resource directory.
+    /// </summary>
+    private static async Task<string?> ReadPackageVersionAsync(
+        string packagePath,
+        CancellationToken cancellationToken)
+    {
+        if (!File.Exists(packagePath))
+        {
+            return null;
+        }
+
+        await using var stream = new FileStream(
+            packagePath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            bufferSize: 4096,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
+        using var document = await JsonDocument.ParseAsync(
+            stream,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        return document.RootElement.TryGetProperty("version", out var versionProperty)
+            && versionProperty.ValueKind == JsonValueKind.String
+                ? versionProperty.GetString()?.Trim()
+                : null;
+    }
+
+    /// <summary>
+    /// Reads the active hot-update version selected by macOS QQ.
+    /// </summary>
+    private static async Task<string?> ReadMacCurrentVersionAsync(
+        string configPath,
+        CancellationToken cancellationToken)
+    {
+        await using var stream = new FileStream(
+            configPath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            bufferSize: 4096,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
+        using var document = await JsonDocument.ParseAsync(
+            stream,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        return document.RootElement.TryGetProperty("curVersion", out var versionProperty)
+            && versionProperty.ValueKind == JsonValueKind.String
+                ? versionProperty.GetString()?.Trim()
+                : null;
+    }
+
+    /// <summary>
+    /// Builds one verified macOS bundle or hot-update wrapper target.
+    /// </summary>
+    private static ConfiguredTargetSet CreateMacTarget(string version, string targetPath, bool isHotUpdate)
+    {
+        var relativePath = isHotUpdate
+            ? BuildMacUpdateRelativePath(version)
+            : MacBundleWrapperRelativePath;
+        return new ConfiguredTargetSet(
+            [new ConfiguredTarget(version, targetPath, relativePath, IsValid: true)],
+            Error: null);
+    }
+
+    /// <summary>
+    /// Builds a stable manifest identity for a versioned macOS hot-update wrapper.
+    /// </summary>
+    private static string BuildMacUpdateRelativePath(string version) =>
+        $"{MacUpdateRelativePathPrefix}/{version}/{MacUpdateBundleName}/Contents/Resources/app/wrapper.node";
 
     /// <summary>
     /// Adds one unique string version property while rejecting path traversal and nested directories.
@@ -992,29 +1297,33 @@ public sealed partial class AntiRecallService : IAntiRecallService
     /// <summary>
     /// Classifies a target from exact original and patched wildcard match counts.
     /// </summary>
-    private static TargetScanResult AnalyzeTarget(ConfiguredTarget target, byte[] content)
+    private TargetScanResult AnalyzeTarget(ConfiguredTarget target, byte[] content)
     {
-        var statuses = PatchCatalog.Definitions
+        var plan = ActivePlan;
+        if (plan is null)
+        {
+            return CreateUnavailableResult(target, TargetPatchState.Unsupported, "当前平台没有可用的补丁计划。");
+        }
+
+        var definitions = plan.Definitions;
+        var statuses = definitions
             .Select(definition => new PatchSignatureStatus(
                 definition.Name,
                 WildcardPattern.FindAll(content, definition.OriginalPattern).Count,
                 WildcardPattern.FindAll(content, definition.PatchedPattern).Count))
             .ToArray();
 
-        var originalProfile = PatchCatalog.FindOriginalProfile(statuses);
-        var patchedProfile = PatchCatalog.FindPatchedProfile(statuses);
-        var allOriginal = originalProfile is not null
-            && PatchCatalog.HasValidNormalRecallCallTargets(content, originalProfile);
-        var allPatched = patchedProfile is not null
-            && PatchCatalog.HasUnmodifiedNormalRecallFunction(content);
-        var legacyInstalled = PatchCatalog.IsLegacyInstalled(content)
-            && PatchCatalog.Profiles.Any(profile => PatchCatalog.HasValidNormalRecallCallTargets(content, profile));
+        var originalProfile = PatchCatalog.FindOriginalProfile(statuses, plan.Profiles, target.Version);
+        var patchedProfile = PatchCatalog.FindPatchedProfile(statuses, plan.Profiles, target.Version);
+        var allOriginal = originalProfile is not null && plan.IsOriginalComplete(content, originalProfile);
+        var allPatched = patchedProfile is not null && plan.IsPatchedComplete(content, patchedProfile);
+        var legacyDetail = plan.DetectLegacy(content);
         var noKnownSignature = statuses.All(status => status.OriginalMatchCount == 0 && status.PatchedMatchCount == 0);
         var state = allOriginal
             ? TargetPatchState.ReadyToInstall
             : allPatched
                 ? TargetPatchState.Installed
-                : legacyInstalled
+                : legacyDetail is not null
                     ? TargetPatchState.LegacyInstalled
                     : noKnownSignature
                         ? TargetPatchState.Unsupported
@@ -1022,10 +1331,10 @@ public sealed partial class AntiRecallService : IAntiRecallService
         var detail = state switch
         {
             TargetPatchState.ReadyToInstall =>
-                $"{PatchCatalog.Definitions.Count} 组原始签名完整匹配（兼容配置 {originalProfile!.Name}）。",
+                $"{definitions.Count} 组原始签名完整匹配（兼容配置 {originalProfile!.Name}）。",
             TargetPatchState.Installed =>
-                $"{PatchCatalog.Definitions.Count} 组补丁签名完整匹配（兼容配置 {patchedProfile!.Name}）。",
-            TargetPatchState.LegacyInstalled => "检测到 0.0.1 旧版补丁；可从原备份安全升级或恢复。",
+                $"{definitions.Count} 组补丁签名完整匹配（兼容配置 {patchedProfile!.Name}）。",
+            TargetPatchState.LegacyInstalled => legacyDetail!,
             TargetPatchState.Unsupported => "未匹配到受支持的 QQ 签名。",
             _ => "签名缺失、重复，或原始与补丁状态混合。",
         };
@@ -1042,12 +1351,12 @@ public sealed partial class AntiRecallService : IAntiRecallService
     /// <summary>
     /// Builds a target result when bytes are unavailable and all signature counts are therefore zero.
     /// </summary>
-    private static TargetScanResult CreateUnavailableResult(
+    private TargetScanResult CreateUnavailableResult(
         ConfiguredTarget target,
         TargetPatchState state,
         string detail)
     {
-        var statuses = PatchCatalog.Definitions
+        var statuses = ActiveDefinitions
             .Select(definition => new PatchSignatureStatus(definition.Name, 0, 0))
             .ToArray();
         return new TargetScanResult(target.Version, target.FilePath, state, string.Empty, statuses, detail);
@@ -1056,10 +1365,14 @@ public sealed partial class AntiRecallService : IAntiRecallService
     /// <summary>
     /// Creates patched bytes only after re-confirming every original signature has its required match count.
     /// </summary>
-    private static ReplacementPlan CreateInstallPlan(TargetSnapshot snapshot)
+    private ReplacementPlan CreateInstallPlan(TargetSnapshot snapshot)
     {
         var original = snapshot.Content ?? throw new InvalidOperationException("Target content was not loaded.");
-        var profile = PatchCatalog.FindOriginalProfile(snapshot.Result.Signatures)
+        var plan = ActivePlan ?? throw new InvalidOperationException("No patch plan is available for this platform.");
+        var profile = PatchCatalog.FindOriginalProfile(
+                snapshot.Result.Signatures,
+                plan.Profiles,
+                snapshot.Target.Version)
             ?? throw new InvalidDataException("Target no longer matches one complete original patch profile.");
         var patched = ApplyPatchProfile(original, profile);
         var patchedResult = AnalyzeTarget(snapshot.Target, patched);
@@ -1095,7 +1408,14 @@ public sealed partial class AntiRecallService : IAntiRecallService
 
             foreach (var match in matches)
             {
-                definition.Replacement.CopyTo(patched, match + definition.PatchOffset);
+                for (var index = 0; index < definition.ReplacementPattern.Length; index++)
+                {
+                    var value = definition.ReplacementPattern[index];
+                    if (value.HasValue)
+                    {
+                        patched[match + definition.PatchOffset + index] = value.Value;
+                    }
+                }
             }
         }
 
@@ -1239,7 +1559,7 @@ public sealed partial class AntiRecallService : IAntiRecallService
     /// <summary>
     /// Loads the exact original files from a compatible legacy backup for a transactional patch upgrade.
     /// </summary>
-    private static async Task<TargetSnapshot[]> CreateOriginalSnapshotsFromBackupAsync(
+    private async Task<TargetSnapshot[]> CreateOriginalSnapshotsFromBackupAsync(
         IReadOnlyList<TargetSnapshot> liveSnapshots,
         BackupCandidate backup,
         CancellationToken cancellationToken)
@@ -1306,7 +1626,7 @@ public sealed partial class AntiRecallService : IAntiRecallService
     /// <summary>
     /// Verifies exact target identity, live patched hashes, and original backup bytes for one manifest.
     /// </summary>
-    private static async Task<bool> IsBackupCompatibleAsync(
+    private async Task<bool> IsBackupCompatibleAsync(
         string installRoot,
         IReadOnlyList<TargetSnapshot> snapshots,
         BackupCandidate candidate,
@@ -1321,8 +1641,7 @@ public sealed partial class AntiRecallService : IAntiRecallService
         foreach (var snapshot in snapshots)
         {
             var manifestTarget = FindUniqueManifestTarget(candidate.Manifest.Targets, snapshot.Target);
-            if (manifestTarget is null
-                || !string.Equals(manifestTarget.PatchedSha256, snapshot.Result.Sha256, StringComparison.OrdinalIgnoreCase))
+            if (manifestTarget is null || !IsCompatibleLivePatchedTarget(manifestTarget, snapshot))
             {
                 return false;
             }
@@ -1358,7 +1677,7 @@ public sealed partial class AntiRecallService : IAntiRecallService
     /// <summary>
     /// Loads and revalidates original backup bytes and pairs them with their exact live patched hashes.
     /// </summary>
-    private static async Task<ReplacementPlan[]> CreateRestorePlansAsync(
+    private async Task<ReplacementPlan[]> CreateRestorePlansAsync(
         IReadOnlyList<TargetSnapshot> snapshots,
         BackupCandidate backup,
         CancellationToken cancellationToken)
@@ -1368,7 +1687,7 @@ public sealed partial class AntiRecallService : IAntiRecallService
         {
             var manifestTarget = FindUniqueManifestTarget(backup.Manifest.Targets, snapshot.Target)
                 ?? throw new InvalidDataException("Backup manifest target identity is missing or duplicated.");
-            if (!string.Equals(snapshot.Result.Sha256, manifestTarget.PatchedSha256, StringComparison.OrdinalIgnoreCase))
+            if (!IsCompatibleLivePatchedTarget(manifestTarget, snapshot))
             {
                 throw new InvalidDataException("Current patched hash no longer matches the backup manifest.");
             }
@@ -1384,7 +1703,7 @@ public sealed partial class AntiRecallService : IAntiRecallService
 
             plans.Add(new ReplacementPlan(
                 snapshot.Target,
-                manifestTarget.PatchedSha256,
+                snapshot.Result.Sha256,
                 manifestTarget.OriginalSha256,
                 originalContent));
         }
@@ -1395,7 +1714,7 @@ public sealed partial class AntiRecallService : IAntiRecallService
     /// <summary>
     /// Returns one exact version/path manifest entry and rejects duplicate identities.
     /// </summary>
-    private static BackupTargetManifest? FindUniqueManifestTarget(
+    private BackupTargetManifest? FindUniqueManifestTarget(
         IReadOnlyList<BackupTargetManifest> manifestTargets,
         ConfiguredTarget target)
     {
@@ -1440,7 +1759,17 @@ public sealed partial class AntiRecallService : IAntiRecallService
                     ?? throw new IOException("Target has no parent directory.");
                 var token = Guid.NewGuid().ToString("N");
                 var temporaryPath = Path.Combine(targetDirectory, $".wrapper.node.qqantirecall.{token}.tmp");
-                var rollbackPath = Path.Combine(targetDirectory, $".wrapper.node.qqantirecall.{token}.rollback");
+                var rollbackDirectory = IsMacOS
+                    ? Path.Combine(Path.GetTempPath(), "QQAntiRecall-rollbacks")
+                    : targetDirectory;
+                if (IsMacOS)
+                {
+                    Directory.CreateDirectory(rollbackDirectory);
+                }
+
+                var rollbackPath = Path.Combine(
+                    rollbackDirectory,
+                    $".wrapper.node.qqantirecall.{token}.rollback");
                 await WriteNewFileDurablyAsync(temporaryPath, plan.NewContent, cancellationToken).ConfigureAwait(false);
                 var stagedContent = await File.ReadAllBytesAsync(temporaryPath, cancellationToken).ConfigureAwait(false);
                 if (!string.Equals(ComputeSha256(stagedContent), plan.NewSha256, StringComparison.OrdinalIgnoreCase)
@@ -1486,6 +1815,21 @@ public sealed partial class AntiRecallService : IAntiRecallService
                     || AnalyzeTarget(item.Plan.Target, installedContent).State != expectedNewState)
                 {
                     throw new IOException("A replaced target failed post-write verification.");
+                }
+            }
+
+            if (IsMacOS)
+            {
+                foreach (var item in replaced)
+                {
+                    _runtime.RefreshMacCodeSignature(item.Plan.Target.FilePath);
+                    var signedContent = await File.ReadAllBytesAsync(
+                        item.Plan.Target.FilePath,
+                        cancellationToken).ConfigureAwait(false);
+                    if (AnalyzeTarget(item.Plan.Target, signedContent).State != expectedNewState)
+                    {
+                        throw new IOException("A re-signed macOS target failed signature-state verification.");
+                    }
                 }
             }
 
@@ -1558,6 +1902,11 @@ public sealed partial class AntiRecallService : IAntiRecallService
                 {
                     throw new IOException("Rollback hash verification failed.");
                 }
+
+                if (IsMacOS)
+                {
+                    _runtime.RefreshMacCodeSignature(item.Plan.Target.FilePath);
+                }
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
@@ -1619,7 +1968,7 @@ public sealed partial class AntiRecallService : IAntiRecallService
     /// <summary>
     /// Resolves a manifest file beneath its backup directory and rejects rooted or escaping paths.
     /// </summary>
-    private static string? ResolveBackupFilePath(string backupDirectory, string relativePath)
+    private string? ResolveBackupFilePath(string backupDirectory, string relativePath)
     {
         if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath))
         {
@@ -1631,7 +1980,7 @@ public sealed partial class AntiRecallService : IAntiRecallService
             var root = Path.GetFullPath(backupDirectory);
             var candidate = Path.GetFullPath(Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar)));
             var prefix = Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar;
-            return candidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? candidate : null;
+            return candidate.StartsWith(prefix, PathComparison) ? candidate : null;
         }
         catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
         {
@@ -1679,23 +2028,65 @@ public sealed partial class AntiRecallService : IAntiRecallService
     }
 
     /// <summary>
-    /// Requires both QQ.exe and versions/config.json before accepting a discovered install root.
+    /// Requires the platform's QQ executable and wrapper configuration before accepting an install root.
     /// </summary>
-    private static bool IsVerifiedInstallRoot(string installRoot)
+    private bool IsVerifiedInstallRoot(string installRoot)
     {
+        if (IsMacOS)
+        {
+            var appResources = Path.Combine(installRoot, "Contents", "Resources", "app");
+            return File.Exists(Path.Combine(installRoot, "Contents", "MacOS", "QQ"))
+                && File.Exists(Path.Combine(appResources, "package.json"))
+                && File.Exists(Path.Combine(appResources, "wrapper.node"));
+        }
+
+        if (IsLinux)
+        {
+            var appDirectory = Path.Combine(installRoot, "resources", "app");
+            return File.Exists(Path.Combine(installRoot, "qq"))
+                && File.Exists(Path.Combine(appDirectory, "package.json"))
+                && File.Exists(Path.Combine(appDirectory, "wrapper.node"));
+        }
+
         return File.Exists(Path.Combine(installRoot, "QQ.exe"))
             && File.Exists(Path.Combine(installRoot, "versions", "config.json"));
     }
 
     /// <summary>
-    /// Compares normalized Windows paths without case sensitivity.
+    /// Compares normalized paths using the rules of the active QQ platform.
     /// </summary>
-    private static bool PathsEqual(string left, string right)
+    private bool PathsEqual(string left, string right)
     {
         return string.Equals(
             NormalizeInstallRoot(left),
             NormalizeInstallRoot(right),
-            StringComparison.OrdinalIgnoreCase);
+            PathComparison);
+    }
+
+    /// <summary>
+    /// Confirms that a manifest target uses the exact wrapper location for the active QQ layout.
+    /// </summary>
+    private bool IsExpectedWrapperRelativePath(string version, string relativePath)
+    {
+        if (IsMacOS)
+        {
+            return string.Equals(relativePath, MacBundleWrapperRelativePath, PathComparison)
+                || string.Equals(relativePath, BuildMacUpdateRelativePath(version), PathComparison);
+        }
+
+        if (IsLinux)
+        {
+            return string.Equals(relativePath, LinuxWrapperRelativePath, PathComparison);
+        }
+
+        var expectedRelativePath = Path.Combine(
+                "versions",
+                version,
+                "resources",
+                "app",
+                "wrapper.node")
+            .Replace('\\', '/');
+        return string.Equals(relativePath, expectedRelativePath, PathComparison);
     }
 
     /// <summary>

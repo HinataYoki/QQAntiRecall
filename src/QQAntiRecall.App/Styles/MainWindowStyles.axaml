@@ -1,212 +1,211 @@
 <Styles xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <Style Selector="Border.app-header">
-        <Setter Property="Padding" Value="{StaticResource HeaderPadding}" />
-        <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-        <Setter Property="BorderThickness" Value="0,0,0,1" />
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:arc="https://github.com/AIDotNet/TKCode.Arc">
+    <Styles.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="WorkbenchCanvasBrush" Color="#F4F6F9" />
+                    <SolidColorBrush x:Key="WorkbenchHeaderBrush" Color="#FCFDFE" />
+                    <SolidColorBrush x:Key="FunctionPanelBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="FunctionPanelBorderBrush" Color="#E1E7EF" />
+                    <SolidColorBrush x:Key="UtilityPanelBrush" Color="#F9FBFD" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="WorkbenchCanvasBrush" Color="#0A0E14" />
+                    <SolidColorBrush x:Key="WorkbenchHeaderBrush" Color="#0E131A" />
+                    <SolidColorBrush x:Key="FunctionPanelBrush" Color="#111821" />
+                    <SolidColorBrush x:Key="FunctionPanelBorderBrush" Color="#243042" />
+                    <SolidColorBrush x:Key="UtilityPanelBrush" Color="#0D141C" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </Styles.Resources>
+
+    <Style Selector="Window">
+        <Setter Property="Background" Value="{DynamicResource WorkbenchCanvasBrush}" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+        <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource BodyFontFamily}" />
+        <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeSM}" />
     </Style>
 
-    <Style Selector="Border.status-rail">
-        <Setter Property="Width" Value="236" />
-        <Setter Property="Padding" Value="{StaticResource RailPadding}" />
-        <Setter Property="Background" Value="{DynamicResource SurfaceMutedBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-        <Setter Property="BorderThickness" Value="0,0,1,0" />
+    <Style Selector="TextBlock.eyebrow">
+        <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeXS}" />
+        <Setter Property="FontWeight" Value="{arc:ArcDesignTokenResource WeightMedium}" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+        <Setter Property="LetterSpacing" Value="0.06" />
     </Style>
 
-    <Style Selector="Border.rail-icon">
-        <Setter Property="Width" Value="32" />
-        <Setter Property="Height" Value="32" />
-        <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
-        <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
-    </Style>
-    <Style Selector="Border.rail-icon LucideIcon">
-        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
-    </Style>
-    <Style Selector="Border.rail-icon.success">
-        <Setter Property="Background" Value="{DynamicResource SuccessSubtleBrush}" />
-    </Style>
-    <Style Selector="Border.rail-icon.success LucideIcon">
-        <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
-    </Style>
-    <Style Selector="Border.rail-icon.warning">
-        <Setter Property="Background" Value="{DynamicResource WarningSubtleBrush}" />
-    </Style>
-    <Style Selector="Border.rail-icon.warning LucideIcon">
-        <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
-    </Style>
-    <Style Selector="Border.rail-icon.error">
-        <Setter Property="Background" Value="{DynamicResource DangerSubtleBrush}" />
-    </Style>
-    <Style Selector="Border.rail-icon.error LucideIcon">
-        <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
-    </Style>
-
-    <Style Selector="TextBlock.rail-value">
-        <Setter Property="FontSize" Value="{StaticResource FontSizeSm}" />
-        <Setter Property="FontWeight" Value="SemiBold" />
+    <Style Selector="TextBlock.hero-title">
+        <Setter Property="FontSize" Value="30" />
+        <Setter Property="LineHeight" Value="38" />
+        <Setter Property="FontWeight" Value="{arc:ArcDesignTokenResource WeightMedium}" />
         <Setter Property="TextWrapping" Value="Wrap" />
-    </Style>
-    <Style Selector="TextBlock.rail-value.success">
-        <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
-    </Style>
-    <Style Selector="TextBlock.rail-value.warning">
-        <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
-    </Style>
-    <Style Selector="TextBlock.rail-value.error">
-        <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
     </Style>
 
-    <Style Selector="Border.status-band">
-        <Setter Property="MinHeight" Value="76" />
-        <Setter Property="Padding" Value="{StaticResource StatusBandPadding}" />
-        <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
-        <Setter Property="BorderThickness" Value="3,0,0,0" />
-    </Style>
-    <Style Selector="Border.status-band LucideIcon">
-        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
-    </Style>
-    <Style Selector="Border.status-band.success">
-        <Setter Property="Background" Value="{DynamicResource SuccessSubtleBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource SuccessBrush}" />
-    </Style>
-    <Style Selector="Border.status-band.success LucideIcon">
-        <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
-    </Style>
-    <Style Selector="Border.status-band.warning">
-        <Setter Property="Background" Value="{DynamicResource WarningSubtleBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource WarningBrush}" />
-    </Style>
-    <Style Selector="Border.status-band.warning LucideIcon">
-        <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
-    </Style>
-    <Style Selector="Border.status-band.error">
-        <Setter Property="Background" Value="{DynamicResource DangerSubtleBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}" />
-    </Style>
-    <Style Selector="Border.status-band.error LucideIcon">
-        <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+    <Style Selector="TextBlock.hero-detail">
+        <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeBase}" />
+        <Setter Property="LineHeight" Value="22" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
     </Style>
 
-    <Style Selector="Border.status-pill">
-        <Setter Property="CornerRadius" Value="{StaticResource RadiusFull}" />
-        <Setter Property="Padding" Value="{StaticResource BadgePadding}" />
-        <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    <Style Selector="TextBlock.field-label">
+        <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeXS}" />
+        <Setter Property="FontWeight" Value="{arc:ArcDesignTokenResource WeightMedium}" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+    </Style>
+
+    <Style Selector="TextBlock.function-title">
+        <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeBase}" />
+        <Setter Property="LineHeight" Value="21" />
+        <Setter Property="FontWeight" Value="{arc:ArcDesignTokenResource WeightMedium}" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+    </Style>
+
+    <Style Selector="TextBlock.function-meta">
+        <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeXS}" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+    </Style>
+
+    <Style Selector="TextBlock.detail-copy">
+        <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeSM}" />
+        <Setter Property="LineHeight" Value="19" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+    </Style>
+
+    <Style Selector="TextBlock.detail-label">
+        <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
+        <Setter Property="FontSize" Value="10" />
+        <Setter Property="FontWeight" Value="{arc:ArcDesignTokenResource WeightMedium}" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+        <Setter Property="LetterSpacing" Value="0.04" />
+    </Style>
+
+    <Style Selector="TextBlock.detail-value">
+        <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+        <Setter Property="TextWrapping" Value="NoWrap" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+
+    <Style Selector="TextBlock.utility-title">
+        <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeXS}" />
+        <Setter Property="FontWeight" Value="{arc:ArcDesignTokenResource WeightMedium}" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+    </Style>
+
+    <Style Selector="TextBlock.utility-copy">
+        <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeXS}" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+        <Setter Property="TextWrapping" Value="NoWrap" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+
+    <Style Selector="TextBlock.action-eyebrow">
+        <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
+        <Setter Property="FontSize" Value="10" />
+        <Setter Property="FontWeight" Value="{arc:ArcDesignTokenResource WeightMedium}" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+        <Setter Property="LetterSpacing" Value="0.08" />
+    </Style>
+
+    <Style Selector="TextBlock.action-copy">
+        <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeSM}" />
+        <Setter Property="LineHeight" Value="19" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="HorizontalAlignment" Value="Left" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+    </Style>
+
+    <Style Selector="Border.status-dot">
+        <Setter Property="Width" Value="7" />
+        <Setter Property="Height" Value="7" />
+        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource TextMuted}" />
+    </Style>
+
+    <Style Selector="Border.status-dot.success">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource Success}" />
+    </Style>
+
+    <Style Selector="Border.status-dot.warning">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource Warning}" />
+    </Style>
+
+    <Style Selector="Border.status-dot.error">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource Danger}" />
+    </Style>
+
+    <Style Selector="Border.process-state">
+        <Setter Property="Padding" Value="9,5" />
+        <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusPill}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
         <Setter Property="BorderThickness" Value="1" />
     </Style>
-    <Style Selector="Border.status-pill.warning">
-        <Setter Property="Background" Value="{DynamicResource WarningSubtleBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource WarningBrush}" />
-    </Style>
-    <Style Selector="Border.status-pill.warning LucideIcon">
-        <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+
+    <Style Selector="Border.process-state.running">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource WarningSubtle}" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Warning}" />
     </Style>
 
-    <Style Selector="Border.busy-strip">
-        <Setter Property="Padding" Value="{StaticResource StatusBandPadding}" />
-        <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
-    </Style>
-
-    <Style Selector="Border.target-row">
-        <Setter Property="Padding" Value="{StaticResource TargetRowPadding}" />
-        <Setter Property="Margin" Value="{StaticResource TargetRowMargin}" />
-        <Setter Property="Background" Value="{DynamicResource SurfaceElevatedBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="{StaticResource RadiusLg}" />
-        <Setter Property="BoxShadow" Value="{DynamicResource ShadowSm}" />
-    </Style>
-    <Style Selector="TextBlock.target-version">
-        <Setter Property="FontSize" Value="{StaticResource FontSizeMd}" />
-        <Setter Property="FontWeight" Value="SemiBold" />
-    </Style>
-    <Style Selector="TextBlock.metadata-label">
-        <Setter Property="FontSize" Value="{StaticResource FontSizeXs}" />
-        <Setter Property="FontWeight" Value="SemiBold" />
-        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-    </Style>
-    <Style Selector="TextBlock.metadata-value">
-        <Setter Property="FontSize" Value="{StaticResource FontSizeSm}" />
-        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-    </Style>
-
-    <Style Selector="Border.state-badge">
-        <Setter Property="Padding" Value="{StaticResource BadgePadding}" />
-        <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-        <Setter Property="Background" Value="{DynamicResource SurfaceMutedBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+    <Style Selector="Border.function-panel">
+        <Setter Property="Padding" Value="18,16" />
+        <Setter Property="CornerRadius" Value="14" />
+        <Setter Property="Background" Value="{DynamicResource FunctionPanelBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource FunctionPanelBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
     </Style>
-    <Style Selector="Border.state-badge TextBlock">
-        <Setter Property="FontSize" Value="{StaticResource FontSizeXs}" />
-        <Setter Property="FontWeight" Value="SemiBold" />
-        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-    </Style>
-    <Style Selector="Border.state-badge.ready">
-        <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
-    </Style>
-    <Style Selector="Border.state-badge.ready TextBlock">
-        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
-    </Style>
-    <Style Selector="Border.state-badge.installed">
-        <Setter Property="Background" Value="{DynamicResource SuccessSubtleBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource SuccessBrush}" />
-    </Style>
-    <Style Selector="Border.state-badge.installed TextBlock">
-        <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
-    </Style>
-    <Style Selector="Border.state-badge.problem">
-        <Setter Property="Background" Value="{DynamicResource DangerSubtleBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}" />
-    </Style>
-    <Style Selector="Border.state-badge.problem TextBlock">
-        <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+
+    <Style Selector="Border.function-icon">
+        <Setter Property="Width" Value="36" />
+        <Setter Property="Height" Value="36" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
     </Style>
 
-    <Style Selector="Border.empty-state">
-        <Setter Property="Padding" Value="32,40" />
-        <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="{StaticResource RadiusLg}" />
-    </Style>
-
-    <Style Selector="Border.divider">
-        <Setter Property="Height" Value="1" />
-        <Setter Property="Background" Value="{DynamicResource BorderBrush}" />
-    </Style>
-
-    <Style Selector="Border.command-bar">
-        <Setter Property="Padding" Value="{StaticResource CommandBarPadding}" />
-        <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+    <Style Selector="Border.operation-row">
+        <Setter Property="Padding" Value="0,10" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
         <Setter Property="BorderThickness" Value="0,1,0,0" />
     </Style>
 
-    <Style Selector="Button.action">
-        <Setter Property="MinHeight" Value="42" />
-        <Setter Property="HorizontalContentAlignment" Value="Center" />
-        <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Style Selector="Border.utility-panel">
+        <Setter Property="Padding" Value="14,11" />
+        <Setter Property="CornerRadius" Value="12" />
+        <Setter Property="Background" Value="{DynamicResource UtilityPanelBrush}" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+        <Setter Property="BorderThickness" Value="1" />
     </Style>
 
-    <Style Selector="Window.compact Border.status-rail">
-        <Setter Property="Width" Value="204" />
-        <Setter Property="Padding" Value="{StaticResource RailPaddingCompact}" />
+    <Style Selector="Border.function-panel arc|AccordionItem /template/ Border#PART_Answer">
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
     </Style>
-    <Style Selector="Window.compact StackPanel.main-content">
-        <Setter Property="Margin" Value="{StaticResource PagePaddingCompact}" />
+
+    <Style Selector="Border.function-panel arc|AccordionItem /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
     </Style>
-    <Style Selector="Window.compact Border.command-bar">
-        <Setter Property="Padding" Value="{StaticResource CommandBarPaddingCompact}" />
+
+    <Style Selector="Border.function-panel arc|AccordionItem /template/ arc|AccordionTrigger#PART_Trigger">
+        <Setter Property="MinHeight" Value="34" />
+        <Setter Property="Padding" Value="0,5" />
+        <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeXS}" />
     </Style>
-    <Style Selector="Window.compact TextBlock.platform-detail">
-        <Setter Property="IsVisible" Value="False" />
+
+    <Style Selector="Window.compact Border.app-header">
+        <Setter Property="Padding" Value="20,0" />
+    </Style>
+
+    <Style Selector="Window.compact TextBlock.hero-title">
+        <Setter Property="FontSize" Value="26" />
+        <Setter Property="LineHeight" Value="33" />
+    </Style>
+
+    <Style Selector="Window.compact Border.function-panel">
+        <Setter Property="Padding" Value="16,14" />
     </Style>
 </Styles>

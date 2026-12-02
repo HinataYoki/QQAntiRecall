@@ -9,6 +9,8 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using TKCode.Arc;
+using ArcButton = TKCode.Arc.Button;
 
 namespace QQAntiRecall.App.Services;
 
@@ -83,19 +85,20 @@ public sealed class AvaloniaUserInteractionService : IUserInteractionService
         string targetText = targetCount == 1 ? "1 个 QQ 版本" : $"{targetCount} 个 QQ 版本";
         return ShowConfirmationAsync(
             "安装防撤回",
-            $"将先创建校验备份，再修改 {targetText} 的 wrapper.node。请确认 QQ 已完全退出。\n\n目录：{installPath}",
+            $"将先创建校验备份，再修改 {targetText} 的 wrapper.node。安装完成后可使用界面中的“启动 QQ”。\n\n" +
+            $"目录：{installPath}",
             "安装",
             cancellationToken);
     }
 
     /// <summary>
-    /// Shows the explicit process-close confirmation before the automated install and restart workflow.
+    /// Shows the explicit process-close confirmation before the automated install workflow.
     /// </summary>
     /// <param name="installPath">Verified QQ installation root displayed in the confirmation.</param>
     /// <param name="targetCount">Number of version targets included in the operation.</param>
     /// <param name="cancellationToken">Cancellation checked around modal interaction.</param>
     /// <returns><see langword="true"/> only when closing QQ is explicitly approved.</returns>
-    public Task<bool> ConfirmCloseQqInstallAndRestartAsync(
+    public Task<bool> ConfirmCloseQqAndInstallAsync(
         string installPath,
         int targetCount,
         CancellationToken cancellationToken = default)
@@ -104,8 +107,32 @@ public sealed class AvaloniaUserInteractionService : IUserInteractionService
         string targetText = targetCount == 1 ? "1 个 QQ 版本" : $"{targetCount} 个 QQ 版本";
         return ShowConfirmationAsync(
             "关闭 QQ 并安装",
-            $"将关闭正在运行的 QQ，创建校验备份并修改 {targetText} 的 wrapper.node。完成后会自动重新启动 QQ。\n\n目录：{installPath}",
+            $"将关闭正在运行的 QQ，创建校验备份并修改 {targetText} 的 wrapper.node。" +
+            $"完成后 QQ 会保持关闭，由你决定何时点击“启动 QQ”。\n\n目录：{installPath}",
             "关闭并安装",
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Shows the explicit process-close confirmation before the integrity self-check is disabled.
+    /// </summary>
+    /// <param name="installPath">Verified QQ installation root displayed in the confirmation.</param>
+    /// <param name="targetCount">Number of QQNT.dll files that may be modified.</param>
+    /// <param name="cancellationToken">Cancellation checked around modal interaction.</param>
+    /// <returns><see langword="true"/> only when closing QQ is explicitly approved.</returns>
+    public Task<bool> ConfirmCloseQqForIntegrityAsync(
+        string installPath,
+        int targetCount,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        string targetText = targetCount == 1 ? "1 个 QQNT.dll" : $"{targetCount} 个 QQNT.dll";
+        return ShowConfirmationAsync(
+            "关闭 QQ 并处理自检",
+            $"将关闭正在运行的 QQ，并修改 {targetText} 的完整性自检失败分支。" +
+            "完成后 QQ 会保持关闭；若防撤回补丁尚未安装，可继续安装后再手动启动。\n\n" +
+            $"目录：{installPath}",
+            "关闭并处理",
             cancellationToken);
     }
 
@@ -187,7 +214,8 @@ public sealed class AvaloniaUserInteractionService : IUserInteractionService
             $"将永久删除 {backupCount} 个旧版本或重复备份，预计释放 {FormatByteSize(reclaimableBytes)}。\n\n" +
             "当前版本可恢复备份、其他 QQ 目录的备份和无法识别的目录会被保留。此操作无法撤销。",
             "清理",
-            cancellationToken);
+            cancellationToken,
+            isDestructive: true);
     }
 
     /// <summary>
@@ -263,10 +291,11 @@ public sealed class AvaloniaUserInteractionService : IUserInteractionService
         string title,
         string message,
         string confirmText,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool isDestructive = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        ConfirmationDialog dialog = new(title, message, confirmText);
+        ConfirmationDialog dialog = new(title, message, confirmText, isDestructive);
         bool result = await dialog.ShowDialog<bool>(GetMainWindow());
         cancellationToken.ThrowIfCancellationRequested();
         return result;
@@ -283,46 +312,47 @@ public sealed class AvaloniaUserInteractionService : IUserInteractionService
         /// <param name="title">Dialog window title.</param>
         /// <param name="message">Operation details displayed in the body.</param>
         /// <param name="confirmText">Affirmative button label.</param>
-        public ConfirmationDialog(string title, string message, string confirmText)
+        public ConfirmationDialog(string title, string message, string confirmText, bool isDestructive)
         {
             Title = title;
-            Width = 460;
+            Width = 480;
             SizeToContent = SizeToContent.Height;
             MinHeight = 190;
             CanResize = false;
             ShowInTaskbar = false;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
-            Button cancelButton = new()
+            ArcButton cancelButton = new()
             {
                 Content = "取消",
                 MinWidth = 88,
                 IsCancel = true,
+                Variant = ButtonVariant.Secondary,
             };
-            cancelButton.Classes.Add("secondary");
             cancelButton.Click += CancelButtonOnClick;
 
-            Button confirmButton = new()
+            ArcButton confirmButton = new()
             {
                 Content = confirmText,
                 MinWidth = 88,
                 IsDefault = true,
+                Variant = isDestructive ? ButtonVariant.Danger : ButtonVariant.Primary,
             };
-            confirmButton.Classes.Add("primary");
             confirmButton.Click += ConfirmButtonOnClick;
 
             Content = new Grid
             {
                 RowDefinitions = new RowDefinitions("Auto,Auto"),
-                RowSpacing = 24,
-                Margin = new Thickness(24),
+                RowSpacing = 20,
+                Margin = new Thickness(20),
                 Children =
                 {
-                    new TextBlock
+                    new Alert
                     {
-                        Text = message,
-                        TextWrapping = TextWrapping.Wrap,
-                        MaxWidth = 412,
+                        Title = title,
+                        Content = message,
+                        Tone = isDestructive ? AlertTone.Danger : AlertTone.Warning,
+                        IsOpen = true,
                     },
                     new StackPanel
                     {

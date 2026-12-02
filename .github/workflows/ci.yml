@@ -30,10 +30,10 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Install .NET 10 SDK
+      - name: Install .NET 11 SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
           cache: true
           cache-dependency-path: |
             global.json
@@ -112,10 +112,81 @@ jobs:
           retention-days: 14
           compression-level: 0
 
+  test-macos:
+    name: Test macOS x64 source
+    runs-on: macos-15
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install .NET 11 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+          cache: true
+          cache-dependency-path: |
+            global.json
+            **/*.csproj
+
+      - name: Restore
+        run: dotnet restore ./QQAntiRecall.sln
+
+      - name: Run tests
+        run: dotnet test ./QQAntiRecall.sln --configuration Release --no-restore -warnaserror -p:ContinuousIntegrationBuild=true
+
+  package-macos:
+    name: Package macOS Intel
+    needs: test-macos
+    runs-on: macos-15
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install .NET 11 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+          cache: true
+          cache-dependency-path: |
+            global.json
+            **/*.csproj
+
+      - name: Restore
+        run: dotnet restore ./src/QQAntiRecall.App/QQAntiRecall.App.csproj
+
+      - name: Publish macOS Intel app
+        run: dotnet publish ./src/QQAntiRecall.App/QQAntiRecall.App.csproj --configuration Release --runtime osx-x64 --self-contained true --output ./artifacts/osx-x64 -warnaserror -p:ContinuousIntegrationBuild=true
+
+      - name: Package application bundle
+        run: bash ./scripts/package-macos.sh
+
+      - name: Validate application bundle
+        run: |
+          test -d artifacts/QQAntiRecall.app
+          test -x artifacts/QQAntiRecall.app/Contents/MacOS/QQAntiRecall
+          test -f artifacts/QQAntiRecall.app/Contents/Info.plist
+          unzip -t artifacts/QQAntiRecall-macos-x64.zip
+          codesign --verify --deep --strict artifacts/QQAntiRecall.app
+
+      - name: Upload macOS application
+        uses: actions/upload-artifact@v4
+        with:
+          name: QQAntiRecall-macos-x64-${{ github.sha }}
+          path: artifacts/QQAntiRecall-macos-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
   release:
     name: Publish GitHub release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: test-and-package
+    needs:
+      - test-and-package
+      - package-macos
     runs-on: windows-latest
     timeout-minutes: 5
     permissions:
@@ -129,8 +200,14 @@ jobs:
           name: QQAntiRecall-win-x64-${{ github.sha }}
           path: release
 
+      - name: Download macOS application
+        uses: actions/download-artifact@v4
+        with:
+          name: QQAntiRecall-macos-x64-${{ github.sha }}
+          path: release
+
       - name: Create GitHub release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME "release/QQAntiRecall.exe#QQAntiRecall.exe" --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes --latest --title "QQAntiRecall $env:GITHUB_REF_NAME"
+        run: gh release create $env:GITHUB_REF_NAME "release/QQAntiRecall.exe#QQAntiRecall.exe" "release/QQAntiRecall-macos-x64.zip#QQAntiRecall-macos-x64.zip" --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes --latest --title "QQAntiRecall $env:GITHUB_REF_NAME"

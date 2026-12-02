@@ -1,5 +1,6 @@
 using System;
 using QQAntiRecall.Core;
+using TKCode.Arc;
 
 namespace QQAntiRecall.App.ViewModels;
 
@@ -74,7 +75,13 @@ public sealed class QqntIntegrityTargetItemViewModel : ViewModelBase
     /// <summary>
     /// Gets the localized backup availability text.
     /// </summary>
-    public string BackupLabel => HasBackup ? "可还原" : "无备份";
+    public string BackupLabel => HasBackup
+        ? "原始字节可还原"
+        : State == QqntIntegrityState.ReadyToPatch
+            ? "操作前自动备份"
+            : State is QqntIntegrityState.Patched or QqntIntegrityState.SkipPatched
+                ? "未找到原始备份"
+                : "未改动，无需备份";
 
     /// <summary>
     /// Gets a compact digest prefix for the metadata display.
@@ -95,6 +102,17 @@ public sealed class QqntIntegrityTargetItemViewModel : ViewModelBase
     /// Gets whether this target needs attention instead of a normal apply action.
     /// </summary>
     public bool IsProblem => State is QqntIntegrityState.Unsupported or QqntIntegrityState.Unreadable;
+
+    /// <summary>
+    /// Gets the Arc badge tone that matches the verified integrity state.
+    /// </summary>
+    public BadgeTone BadgeTone => State switch
+    {
+        QqntIntegrityState.Patched or QqntIntegrityState.SkipPatched => TKCode.Arc.BadgeTone.Success,
+        QqntIntegrityState.ReadyToPatch => TKCode.Arc.BadgeTone.Warning,
+        QqntIntegrityState.Unsupported or QqntIntegrityState.Unreadable => TKCode.Arc.BadgeTone.Danger,
+        _ => TKCode.Arc.BadgeTone.Neutral,
+    };
 
     /// <summary>
     /// Maps the core integrity state to concise Chinese UI text.

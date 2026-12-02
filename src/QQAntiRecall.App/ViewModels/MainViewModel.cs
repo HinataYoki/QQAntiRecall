@@ -8,6 +8,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using QQAntiRecall.App.Services;
 using QQAntiRecall.Core;
+using TKCode.Arc;
 
 namespace QQAntiRecall.App.ViewModels;
 
@@ -21,10 +22,13 @@ public partial class MainViewModel : ViewModelBase
     private readonly IUserInteractionService? _userInteractionService;
     private bool _scanAllowsInstall;
     private bool _scanAllowsRestore;
-    private bool _scanAllowsCloseQqInstallAndRestart;
+    private bool _scanAllowsCloseQqAndInstall;
+    private bool _scanAllowsCloseQqForIntegrity;
+    private bool _scanAllowsLaunchQq;
     private bool _scanAllowsIntegrityApply;
     private bool _scanAllowsIntegrityRestore;
     private string? _lastScannedPath;
+    private IntegritySafety _integritySafety;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ScanCommand))]
@@ -38,7 +42,8 @@ public partial class MainViewModel : ViewModelBase
     private string _platformDetail = GetPlatformDetail();
 
     [ObservableProperty]
-    private bool _isPlatformSupported = OperatingSystem.IsWindows();
+    private bool _isPlatformSupported =
+        OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() || OperatingSystem.IsLinux();
 
     [ObservableProperty]
     private string _statusTitle = "等待扫描";
@@ -49,14 +54,20 @@ public partial class MainViewModel : ViewModelBase
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanInstall))]
     [NotifyPropertyChangedFor(nameof(CanRestore))]
-    [NotifyPropertyChangedFor(nameof(CanCloseQqInstallAndRestart))]
+    [NotifyPropertyChangedFor(nameof(CanCloseQqAndInstall))]
+    [NotifyPropertyChangedFor(nameof(CanCloseQqApplyIntegrity))]
+    [NotifyPropertyChangedFor(nameof(CanLaunchQqAction))]
     [NotifyPropertyChangedFor(nameof(CanApplyIntegrity))]
     [NotifyPropertyChangedFor(nameof(CanRestoreIntegrity))]
+    [NotifyPropertyChangedFor(nameof(PrimaryActionHint))]
+    [NotifyPropertyChangedFor(nameof(ShowIdleFooter))]
     [NotifyCanExecuteChangedFor(nameof(BrowseCommand))]
     [NotifyCanExecuteChangedFor(nameof(ScanCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallCommand))]
     [NotifyCanExecuteChangedFor(nameof(RestoreCommand))]
-    [NotifyCanExecuteChangedFor(nameof(CloseQqInstallAndRestartCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CloseQqAndInstallCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CloseQqApplyIntegrityCommand))]
+    [NotifyCanExecuteChangedFor(nameof(LaunchQqCommand))]
     [NotifyCanExecuteChangedFor(nameof(ApplyIntegrityCommand))]
     [NotifyCanExecuteChangedFor(nameof(RestoreIntegrityCommand))]
     [NotifyCanExecuteChangedFor(nameof(OpenBackupDirectoryCommand))]
@@ -76,10 +87,27 @@ public partial class MainViewModel : ViewModelBase
     private bool _isStatusError;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowCloseQqInstallAndRestart))]
+    [NotifyPropertyChangedFor(nameof(ShowCloseQqAndInstall))]
+    [NotifyPropertyChangedFor(nameof(ShowCloseQqApplyIntegrityAction))]
+    [NotifyPropertyChangedFor(nameof(ShowApplyIntegrityAction))]
+    [NotifyPropertyChangedFor(nameof(ShowLaunchQqAction))]
     [NotifyPropertyChangedFor(nameof(ShowStandardInstallAction))]
-    [NotifyPropertyChangedFor(nameof(CanCloseQqInstallAndRestart))]
-    [NotifyCanExecuteChangedFor(nameof(CloseQqInstallAndRestartCommand))]
+    [NotifyPropertyChangedFor(nameof(CanInstall))]
+    [NotifyPropertyChangedFor(nameof(CanCloseQqAndInstall))]
+    [NotifyPropertyChangedFor(nameof(CanCloseQqApplyIntegrity))]
+    [NotifyPropertyChangedFor(nameof(CanLaunchQqAction))]
+    [NotifyPropertyChangedFor(nameof(ProcessBadgeTone))]
+    [NotifyPropertyChangedFor(nameof(EnvironmentStageStatus))]
+    [NotifyPropertyChangedFor(nameof(LaunchStageStatus))]
+    [NotifyPropertyChangedFor(nameof(HasLaunchableQqOrRunning))]
+    [NotifyPropertyChangedFor(nameof(ShowRestoreAction))]
+    [NotifyPropertyChangedFor(nameof(ShowRestoreIntegrityAction))]
+    [NotifyPropertyChangedFor(nameof(ShowIdleFooter))]
+    [NotifyPropertyChangedFor(nameof(PrimaryActionHint))]
+    [NotifyCanExecuteChangedFor(nameof(InstallCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CloseQqAndInstallCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CloseQqApplyIntegrityCommand))]
+    [NotifyCanExecuteChangedFor(nameof(LaunchQqCommand))]
     private bool _isQqRunning;
 
     [ObservableProperty]
@@ -92,6 +120,8 @@ public partial class MainViewModel : ViewModelBase
     private string _backupStatus = "尚未检查";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IntegrityStageStatus))]
+    [NotifyPropertyChangedFor(nameof(PrimaryActionHint))]
     private string _integrityStatus = "尚未检查";
 
     [ObservableProperty]
@@ -175,9 +205,30 @@ public partial class MainViewModel : ViewModelBase
     public bool HasNoTargets => !HasTargets;
 
     /// <summary>
+    /// Gets whether every discovered QQ target already has the complete anti-recall patch.
+    /// </summary>
+    public bool IsPatchInstalled => HasTargets && Targets.All(target => target.IsInstalled);
+
+    /// <summary>
+    /// Gets whether a recognized integrity check still needs its failure branch disabled.
+    /// </summary>
+    public bool IsIntegrityPending => IntegrityTargets.Any(target => target.IsReady);
+
+    /// <summary>
+    /// Gets whether the integrity scan found a layout that cannot be changed safely.
+    /// </summary>
+    public bool IsIntegrityBlocked => _integritySafety == IntegritySafety.Blocked;
+
+    /// <summary>
+    /// Gets whether installing the anti-recall patch before resolving integrity is unsafe or misleading.
+    /// </summary>
+    public bool IntegrityBlocksPatch =>
+        _integritySafety is not (IntegritySafety.Ready or IntegritySafety.NotApplicable);
+
+    /// <summary>
     /// Gets whether the complete patch set can be installed now.
     /// </summary>
-    public bool CanInstall => _scanAllowsInstall && !IsBusy;
+    public bool CanInstall => _scanAllowsInstall && !IsBusy && !IsQqRunning && !IntegrityBlocksPatch;
 
     /// <summary>
     /// Gets whether the latest compatible backup can be restored now.
@@ -185,29 +236,248 @@ public partial class MainViewModel : ViewModelBase
     public bool CanRestore => _scanAllowsRestore && !IsBusy;
 
     /// <summary>
-    /// Gets whether the running-QQ action should replace the standard install action in the command bar.
+    /// Gets whether the patch restore action is relevant in the current process state.
     /// </summary>
-    public bool ShowCloseQqInstallAndRestart => IsQqRunning;
+    public bool ShowRestoreAction => _scanAllowsRestore && !IsQqRunning;
+
+    /// <summary>
+    /// Gets whether the running-QQ install action should replace the standard install action.
+    /// </summary>
+    public bool ShowCloseQqAndInstall =>
+        _scanAllowsCloseQqAndInstall &&
+        IsQqRunning &&
+        !IsPatchInstalled &&
+        !IntegrityBlocksPatch;
 
     /// <summary>
     /// Gets whether the standard install action should be shown while QQ is not running.
     /// </summary>
-    public bool ShowStandardInstallAction => !IsQqRunning;
+    public bool ShowStandardInstallAction =>
+        _scanAllowsInstall &&
+        HasTargets &&
+        !IsQqRunning &&
+        !IsPatchInstalled &&
+        !IntegrityBlocksPatch;
 
     /// <summary>
-    /// Gets whether the latest scan permits closing QQ and running the automated install-and-restart workflow.
+    /// Gets whether the latest scan permits closing QQ and installing the patch.
     /// </summary>
-    public bool CanCloseQqInstallAndRestart => _scanAllowsCloseQqInstallAndRestart && !IsBusy;
+    public bool CanCloseQqAndInstall =>
+        _scanAllowsCloseQqAndInstall &&
+        !IsBusy &&
+        !IsPatchInstalled &&
+        !IntegrityBlocksPatch;
+
+    /// <summary>
+    /// Gets whether the interface should offer to launch the installed QQ client.
+    /// </summary>
+    public bool ShowLaunchQqAction =>
+        _scanAllowsLaunchQq &&
+        IsPatchInstalled &&
+        !IsQqRunning &&
+        !IntegrityBlocksPatch;
+
+    /// <summary>
+    /// Gets whether the guarded launch action is currently enabled.
+    /// </summary>
+    public bool CanLaunchQqAction =>
+        _scanAllowsLaunchQq &&
+        IsPatchInstalled &&
+        !IsQqRunning &&
+        !IsBusy &&
+        !IntegrityBlocksPatch;
+
+    /// <summary>
+    /// Gets whether the final repair stage is already running or ready for the manual launch action.
+    /// </summary>
+    public bool HasLaunchableQqOrRunning => IsQqRunning || ShowLaunchQqAction;
 
     /// <summary>
     /// Gets whether the QQNT.dll integrity self-check can be disabled now.
     /// </summary>
-    public bool CanApplyIntegrity => _scanAllowsIntegrityApply && !IsBusy;
+    public bool CanApplyIntegrity => IsIntegrityPending && _scanAllowsIntegrityApply && !IsBusy;
 
     /// <summary>
     /// Gets whether the QQNT.dll integrity self-check can be restored from its original backup now.
     /// </summary>
     public bool CanRestoreIntegrity => _scanAllowsIntegrityRestore && !IsBusy;
+
+    /// <summary>
+    /// Gets whether QQNT.dll integrity self-check handling applies to the current QQ client.
+    /// </summary>
+    public bool IsIntegrityApplicable => OperatingSystem.IsWindows();
+
+    /// <summary>
+    /// Gets the platform-specific folder hint shown in the installation path field.
+    /// </summary>
+    public string InstallPathPlaceholder => OperatingSystem.IsMacOS()
+        ? "选择 QQ.app（通常位于“应用程序”目录）"
+        : OperatingSystem.IsLinux()
+            ? "选择 QQ 安装目录（通常为 /opt/QQ）"
+            : "选择包含 QQ.exe 与 versions 的目录";
+
+    /// <summary>
+    /// Gets whether the integrity section should offer its non-process-closing action.
+    /// </summary>
+    public bool ShowApplyIntegrityAction => IsIntegrityPending && !IsQqRunning;
+
+    /// <summary>
+    /// Gets whether a running QQ should be closed before the integrity self-check is disabled.
+    /// </summary>
+    public bool ShowCloseQqApplyIntegrityAction =>
+        IsIntegrityPending &&
+        IsQqRunning &&
+        _scanAllowsCloseQqForIntegrity;
+
+    /// <summary>
+    /// Gets whether the close-QQ integrity action is currently enabled.
+    /// </summary>
+    public bool CanCloseQqApplyIntegrity =>
+        IsIntegrityPending &&
+        IsQqRunning &&
+        _scanAllowsCloseQqForIntegrity &&
+        !IsBusy;
+
+    /// <summary>
+    /// Gets a compact, action-oriented line for the persistent control deck.
+    /// </summary>
+    public string PrimaryActionHint
+    {
+        get
+        {
+            if (IsBusy)
+            {
+                return BusyText;
+            }
+
+            if (ShowLaunchQqAction)
+            {
+                return "补丁已就绪，QQ 保持关闭。";
+            }
+
+            if (ShowCloseQqApplyIntegrityAction)
+            {
+                return "将关闭 QQ 并处理自检，完成后保持关闭。";
+            }
+
+            if (ShowCloseQqAndInstall)
+            {
+                return "将关闭 QQ 并安装，完成后保持关闭。";
+            }
+
+            if (ShowStandardInstallAction)
+            {
+                return "QQ 已关闭，安装后显示启动按钮。";
+            }
+
+            if (ShowApplyIntegrityAction)
+            {
+                return "先处理自检，再安装防撤回。";
+            }
+
+            if (IsPatchInstalled && IsQqRunning)
+            {
+                return "补丁正在运行，无需操作。";
+            }
+
+            return IsStatusError
+                ? "请先处理上方提示。"
+                : IsStatusWarning
+                    ? "请重新扫描或选择安装目录。"
+                    : "当前没有待执行操作。";
+        }
+    }
+
+    /// <summary>
+    /// Gets the combined environment line shown in the repair trail.
+    /// </summary>
+    public string EnvironmentStageStatus => HasTargets
+        ? $"{VersionStatus} · QQ {QqProcessStatus}"
+        : $"QQ {QqProcessStatus} · 等待目录";
+
+    /// <summary>
+    /// Gets the integrity line shown in the repair trail.
+    /// </summary>
+    public string IntegrityStageStatus => IntegrityStatus;
+
+    /// <summary>
+    /// Gets the patch line shown in the repair trail.
+    /// </summary>
+    public string PatchStageStatus => IsPatchInstalled
+        ? "补丁已写入，恢复入口可用"
+        : HasTargets
+            ? "等待写入防撤回补丁"
+            : "等待版本核验";
+
+    /// <summary>
+    /// Gets the launch line shown in the repair trail.
+    /// </summary>
+    public string LaunchStageStatus => IsQqRunning
+        ? "QQ 正在运行"
+        : IsPatchInstalled
+            ? "补丁完成，可手动启动 QQ"
+            : "安装完成后开放";
+
+    /// <summary>
+    /// Gets whether the verified QQNT.dll restore action is relevant in the current process state.
+    /// </summary>
+    public bool ShowRestoreIntegrityAction =>
+        _scanAllowsIntegrityRestore && !IsQqRunning;
+
+    /// <summary>
+    /// Gets whether the command deck should show its quiet, no-action state.
+    /// </summary>
+    public bool ShowIdleFooter =>
+        !IsBusy &&
+        IsPatchInstalled &&
+        IsQqRunning &&
+        !IsIntegrityPending &&
+        !IsIntegrityBlocked &&
+        !ShowLaunchQqAction &&
+        !ShowCloseQqAndInstall &&
+        !ShowCloseQqApplyIntegrityAction &&
+        !ShowApplyIntegrityAction &&
+        !ShowStandardInstallAction;
+
+    /// <summary>
+    /// Gets the Arc alert tone matching the patch workflow severity.
+    /// </summary>
+    public AlertTone StatusTone => IsStatusError
+        ? AlertTone.Danger
+        : IsStatusWarning
+            ? AlertTone.Warning
+            : IsStatusSuccess
+                ? AlertTone.Success
+                : AlertTone.Info;
+
+    /// <summary>
+    /// Gets the Arc alert tone matching the integrity workflow severity.
+    /// </summary>
+    public AlertTone IntegrityTone => IsIntegrityError
+        ? AlertTone.Danger
+        : IsIntegrityWarning
+            ? AlertTone.Warning
+            : IsIntegritySuccess
+                ? AlertTone.Success
+                : AlertTone.Info;
+
+    /// <summary>
+    /// Gets the Arc badge tone matching the integrity workflow severity.
+    /// </summary>
+    public BadgeTone IntegrityBadgeTone => IsIntegrityError
+        ? TKCode.Arc.BadgeTone.Danger
+        : IsIntegrityWarning
+            ? TKCode.Arc.BadgeTone.Warning
+            : IsIntegritySuccess
+                ? TKCode.Arc.BadgeTone.Success
+                : TKCode.Arc.BadgeTone.Neutral;
+
+    /// <summary>
+    /// Gets the Arc badge tone for the current QQ process state.
+    /// </summary>
+    public BadgeTone ProcessBadgeTone => IsQqRunning
+        ? TKCode.Arc.BadgeTone.Warning
+        : TKCode.Arc.BadgeTone.Neutral;
 
     /// <summary>
     /// Clears stale scan results when the user changes the installation path.
@@ -233,12 +503,15 @@ public partial class MainViewModel : ViewModelBase
         IsIntegritySuccess = false;
         IsIntegrityWarning = false;
         IsIntegrityError = false;
+        SetIntegritySafety(IntegritySafety.Unknown);
         SetActionAvailability(
             canInstall: false,
             canRestore: false,
-            canCloseQqInstallAndRestart: false,
+            canCloseQqAndInstall: false,
             canApplyIntegrity: false,
-            canRestoreIntegrity: false);
+            canRestoreIntegrity: false,
+            canCloseQqForIntegrity: false,
+            canLaunchQq: false);
         SetStatus(
             "目录已更改",
             "请重新扫描所选 QQ 安装目录。",
@@ -394,6 +667,30 @@ public partial class MainViewModel : ViewModelBase
     }
 
     /// <summary>
+    /// Refreshes the active installation when the host window regains focus after QQ was started or closed elsewhere.
+    /// </summary>
+    /// <returns>A task that completes after the safe scan finishes or is skipped while another operation is active.</returns>
+    public async Task RefreshFromHostAsync()
+    {
+        if (IsBusy ||
+            _antiRecallService is null ||
+            string.IsNullOrWhiteSpace(InstallPath) ||
+            string.IsNullOrWhiteSpace(_lastScannedPath))
+        {
+            return;
+        }
+
+        try
+        {
+            await ScanCoreAsync("正在刷新 QQ 进程和补丁状态...");
+        }
+        catch (Exception exception)
+        {
+            HandleCommandException("刷新 QQ 状态失败", exception);
+        }
+    }
+
+    /// <summary>
     /// Determines whether the current path can be scanned.
     /// </summary>
     /// <returns><see langword="true"/> when a core service, non-empty path, and idle workflow are available.</returns>
@@ -452,11 +749,11 @@ public partial class MainViewModel : ViewModelBase
     private bool CanInstallCommand() => CanInstall;
 
     /// <summary>
-    /// Confirms process termination, then closes QQ, installs the patch, and restores the QQ session.
+    /// Confirms process termination, then closes QQ and installs the patch without relaunching it.
     /// </summary>
-    /// <returns>A task that completes after confirmation and the automated restart workflow.</returns>
-    [RelayCommand(CanExecute = nameof(CanCloseQqInstallAndRestartCommand))]
-    private async Task CloseQqInstallAndRestartAsync()
+    /// <returns>A task that completes after confirmation and the automated close-and-install workflow.</returns>
+    [RelayCommand(CanExecute = nameof(CanCloseQqAndInstallCommand))]
+    private async Task CloseQqAndInstallAsync()
     {
         try
         {
@@ -466,7 +763,7 @@ public partial class MainViewModel : ViewModelBase
                 return;
             }
 
-            bool confirmed = await _userInteractionService.ConfirmCloseQqInstallAndRestartAsync(
+            bool confirmed = await _userInteractionService.ConfirmCloseQqAndInstallAsync(
                 InstallPath,
                 Targets.Count);
             if (!confirmed)
@@ -474,11 +771,11 @@ public partial class MainViewModel : ViewModelBase
                 return;
             }
 
-            SetBusy(true, "正在关闭 QQ、安装补丁并重新启动...");
-            PatchOperationResult result = await _antiRecallService.CloseQqInstallAndRestartAsync(InstallPath);
+            SetBusy(true, "正在关闭 QQ 并安装防撤回补丁...");
+            PatchOperationResult result = await _antiRecallService.CloseQqAndInstallAsync(InstallPath);
             ApplyScanResult(result.Scan);
             SetStatus(
-                result.Succeeded ? "安装完成，QQ 已重启" : "自动安装未完成",
+                result.Succeeded ? "安装完成，QQ 已关闭" : "自动安装未完成",
                 result.Message,
                 result.Succeeded ? StatusSeverity.Success : StatusSeverity.Warning);
         }
@@ -493,10 +790,115 @@ public partial class MainViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Determines whether the latest verified scan permits the automated running-QQ workflow.
+    /// Determines whether the latest verified scan permits the automated close-and-install workflow.
     /// </summary>
     /// <returns>The current bindable process-close installation availability.</returns>
-    private bool CanCloseQqInstallAndRestartCommand() => CanCloseQqInstallAndRestart;
+    private bool CanCloseQqAndInstallCommand() => CanCloseQqAndInstall;
+
+    /// <summary>
+    /// Launches QQ after the verified patch installation has completed and QQ remains closed.
+    /// </summary>
+    /// <returns>A task that completes after the guarded launch result has been presented.</returns>
+    [RelayCommand(CanExecute = nameof(CanLaunchQqCommand))]
+    private async Task LaunchQqAsync()
+    {
+        try
+        {
+            if (_antiRecallService is null)
+            {
+                SetMissingRuntimeServicesStatus();
+                return;
+            }
+
+            SetBusy(true, "正在启动 QQ...");
+            QqLaunchResult result = await _antiRecallService.LaunchQqAsync(InstallPath);
+            if (result.Succeeded)
+            {
+                IsQqRunning = true;
+                QqProcessStatus = "正在运行";
+                SetStatus("QQ 已启动", result.Message, StatusSeverity.Success);
+            }
+            else
+            {
+                SetStatus("QQ 未能启动", result.Message, StatusSeverity.Error);
+            }
+        }
+        catch (Exception exception)
+        {
+            HandleCommandException("启动 QQ 失败", exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    /// <summary>
+    /// Determines whether the launch button can start the verified QQ installation.
+    /// </summary>
+    /// <returns>The current bindable launch availability.</returns>
+    private bool CanLaunchQqCommand() => CanLaunchQqAction;
+
+    /// <summary>
+    /// Confirms process termination, closes QQ, and disables its QQNT.dll integrity self-check.
+    /// </summary>
+    /// <returns>A task that completes after confirmation, process closure, and the optional integrity operation.</returns>
+    [RelayCommand(CanExecute = nameof(CanCloseQqApplyIntegrityCommand))]
+    private async Task CloseQqApplyIntegrityAsync()
+    {
+        try
+        {
+            if (_antiRecallService is null ||
+                _qqntIntegrityService is null ||
+                _userInteractionService is null)
+            {
+                SetMissingRuntimeServicesStatus();
+                return;
+            }
+
+            bool confirmed = await _userInteractionService.ConfirmCloseQqForIntegrityAsync(
+                InstallPath,
+                IntegrityTargets.Count(target => target.IsReady));
+            if (!confirmed)
+            {
+                return;
+            }
+
+            SetBusy(true, "正在关闭 QQ...");
+            QqCloseResult closeResult = await _antiRecallService.CloseQqAsync(InstallPath);
+            ApplyScanResult(closeResult.Scan);
+            if (!closeResult.Succeeded)
+            {
+                SetStatus("QQ 未能关闭", closeResult.Message, StatusSeverity.Error);
+                return;
+            }
+
+            SetBusy(true, "正在关闭 QQNT.dll 完整性自检...");
+            QqntIntegrityOperationResult result = await _qqntIntegrityService.ApplyAsync(InstallPath);
+            ApplyIntegrityScanResult(result.Scan);
+            IntegrityDetail = result.Message;
+            SetStatus(
+                result.Succeeded ? "自检已关闭，QQ 保持关闭" : "关闭自检未完成",
+                result.Succeeded
+                    ? result.Message
+                    : $"{closeResult.Message} {result.Message}",
+                result.Succeeded ? StatusSeverity.Success : StatusSeverity.Warning);
+        }
+        catch (Exception exception)
+        {
+            HandleIntegrityException("关闭 QQ 并处理自检失败", exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    /// <summary>
+    /// Determines whether QQ can be closed for the pending integrity operation.
+    /// </summary>
+    /// <returns>The current bindable close-for-integrity availability.</returns>
+    private bool CanCloseQqApplyIntegrityCommand() => CanCloseQqApplyIntegrity;
 
     /// <summary>
     /// Confirms and restores the newest compatible verified backup.
@@ -574,6 +976,20 @@ public partial class MainViewModel : ViewModelBase
             QqntIntegrityOperationResult result = await _qqntIntegrityService.ApplyAsync(InstallPath);
             ApplyIntegrityScanResult(result.Scan);
             IntegrityDetail = result.Message;
+            if (result.Succeeded && !IsPatchInstalled && _scanAllowsInstall)
+            {
+                SetStatus(
+                    "自检已关闭，可以安装防撤回",
+                    result.Message,
+                    StatusSeverity.Success);
+            }
+            else
+            {
+                SetStatus(
+                    result.Succeeded ? "完整性自检已关闭" : "关闭自检未完成",
+                    result.Message,
+                    result.Succeeded ? StatusSeverity.Success : StatusSeverity.Warning);
+            }
         }
         catch (Exception exception)
         {
@@ -616,6 +1032,14 @@ public partial class MainViewModel : ViewModelBase
             QqntIntegrityOperationResult result = await _qqntIntegrityService.RestoreAsync(InstallPath);
             ApplyIntegrityScanResult(result.Scan);
             IntegrityDetail = result.Message;
+            SetStatus(
+                result.Succeeded ? "QQNT.dll 已还原" : "还原未完成",
+                result.Succeeded && IsPatchInstalled
+                    ? "完整性自检已恢复。当前 QQ 仍安装着防撤回补丁，启动后可能因自检而退出。"
+                    : result.Message,
+                result.Succeeded && !IsPatchInstalled
+                    ? StatusSeverity.Success
+                    : StatusSeverity.Warning);
         }
         catch (Exception exception)
         {
@@ -704,6 +1128,7 @@ public partial class MainViewModel : ViewModelBase
             AntiRecallScanResult result = await _antiRecallService.ScanAsync(InstallPath);
             ApplyScanResult(result);
             await ScanIntegrityAsync(InstallPath);
+            ApplyIntegrityReadinessStatus();
         }
         finally
         {
@@ -727,8 +1152,10 @@ public partial class MainViewModel : ViewModelBase
         _lastScannedPath = InstallPath;
         IsPlatformSupported = result.IsPlatformSupported;
         PlatformDetail = result.IsPlatformSupported
-            ? "支持 Windows QQ NT，群聊和私聊撤回使用同一组完整补丁。"
-            : "当前补丁签名仅验证了 Windows QQ NT，此平台不会修改文件。";
+            ? OperatingSystem.IsMacOS()
+                ? "支持 macOS Intel 版 QQ NT；Apple Silicon 原生版暂未验证。"
+                : "支持 Windows x64 QQ NT，群聊和私聊撤回使用同一组完整补丁。"
+            : "当前架构或平台尚未验证，程序不会修改 QQ 文件。";
 
         ReplaceTargets(result.Targets.Select(target => new TargetItemViewModel(target)));
         IsQqRunning = result.IsQqRunning;
@@ -736,11 +1163,13 @@ public partial class MainViewModel : ViewModelBase
         VersionStatus = result.Targets.Count switch
         {
             0 => "未发现版本",
-            1 => "已发现 1 个版本",
-            _ => $"已发现 {result.Targets.Count} 个版本",
+            1 => "1 个版本",
+            _ => $"{result.Targets.Count} 个版本",
         };
-        BackupStatus = string.IsNullOrWhiteSpace(result.LatestBackupId) ? "尚无可用备份" : "备份可用";
-        bool canCloseQqInstallAndRestart = result.IsPlatformSupported
+        BackupStatus = string.IsNullOrWhiteSpace(result.LatestBackupId)
+            ? "无历史备份 · 安装时创建"
+            : "历史备份可用";
+        bool canCloseQqAndInstall = result.IsPlatformSupported
             && result.IsQqRunning
             && result.Targets.Count > 0
             && (result.Targets.All(target => target.State == TargetPatchState.ReadyToInstall)
@@ -749,9 +1178,11 @@ public partial class MainViewModel : ViewModelBase
         SetActionAvailability(
             result.CanInstall,
             result.CanRestore,
-            canCloseQqInstallAndRestart,
+            canCloseQqAndInstall,
             _scanAllowsIntegrityApply,
-            _scanAllowsIntegrityRestore);
+            _scanAllowsIntegrityRestore,
+            _scanAllowsCloseQqForIntegrity,
+            result.CanLaunchQq);
 
         if (!result.IsPlatformSupported)
         {
@@ -762,17 +1193,19 @@ public partial class MainViewModel : ViewModelBase
         if (result.IsQqRunning)
         {
             SetStatus(
-                "请先完全退出 QQ",
-                string.IsNullOrWhiteSpace(result.Summary)
-                    ? "检测到 QQ 正在运行。退出托盘中的 QQ 后重新扫描。"
-                    : result.Summary,
+                canCloseQqAndInstall ? "QQ 正在运行" : "请先完全退出 QQ",
+                canCloseQqAndInstall
+                    ? "主操作会关闭 QQ 并安装，完成后保持关闭。"
+                    : string.IsNullOrWhiteSpace(result.Summary)
+                        ? "退出托盘中的 QQ 后重新扫描。"
+                        : result.Summary,
                 StatusSeverity.Warning);
             return;
         }
 
         if (result.Targets.Count == 0)
         {
-            SetStatus("未找到可处理的 QQ 版本", result.Summary, StatusSeverity.Warning);
+            SetStatus("未找到可处理的 QQ 版本", "请检查安装目录后重新扫描。", StatusSeverity.Warning);
             return;
         }
 
@@ -791,7 +1224,12 @@ public partial class MainViewModel : ViewModelBase
         bool allInstalled = result.Targets.All(target => target.State == TargetPatchState.Installed);
         if (allInstalled)
         {
-            SetStatus("防撤回已启用", result.Summary, StatusSeverity.Success);
+            SetStatus(
+                "防撤回已启用",
+                IsIntegrityApplicable
+                    ? "补丁与完整性自检状态正常，可随时启动 QQ。"
+                    : "补丁校验正常，可随时启动 QQ。",
+                StatusSeverity.Success);
             return;
         }
 
@@ -800,7 +1238,9 @@ public partial class MainViewModel : ViewModelBase
         {
             SetStatus(
                 result.LatestBackupId is null ? "旧版补丁缺少可用备份" : "检测到可升级的旧版补丁",
-                result.Summary,
+                result.LatestBackupId is null
+                    ? "缺少可校验的原始备份，无法安全升级。"
+                    : "已验证旧版备份，可从底栏完成升级。",
                 StatusSeverity.Warning);
             return;
         }
@@ -809,8 +1249,10 @@ public partial class MainViewModel : ViewModelBase
             target.State is TargetPatchState.Installed or TargetPatchState.LegacyInstalled);
         SetStatus(
             anyInstalled ? "部分 QQ 版本尚未安装" : "已找到可安装版本",
-            result.Summary,
-            StatusSeverity.Warning);
+            anyInstalled
+                ? "完成其余版本后即可启动 QQ。"
+                : "版本已核验，安装前会自动备份。",
+            anyInstalled ? StatusSeverity.Warning : StatusSeverity.Success);
     }
 
     /// <summary>
@@ -820,6 +1262,25 @@ public partial class MainViewModel : ViewModelBase
     /// <returns>A task that completes after the integrity state is mapped to bindable state.</returns>
     private async Task ScanIntegrityAsync(string installRoot)
     {
+        if (!IsIntegrityApplicable)
+        {
+            ReplaceIntegrityTargets([]);
+            IntegrityStatus = "无需处理";
+            IntegrityDetail = "macOS 版 QQ 没有这项 QQNT.dll 完整性自检，防撤回补丁可直接安装。";
+            IntegrityTargetStatus = "不适用";
+            SetIntegritySeverity(IntegrityStatusKind.Success);
+            SetIntegritySafety(IntegritySafety.NotApplicable);
+            SetActionAvailability(
+                _scanAllowsInstall,
+                _scanAllowsRestore,
+                _scanAllowsCloseQqAndInstall,
+                canApplyIntegrity: false,
+                canRestoreIntegrity: false,
+                canCloseQqForIntegrity: false,
+                canLaunchQq: _scanAllowsLaunchQq);
+            return;
+        }
+
         if (_qqntIntegrityService is null)
         {
             ReplaceIntegrityTargets([]);
@@ -827,12 +1288,15 @@ public partial class MainViewModel : ViewModelBase
             IntegrityDetail = "缺少完整性自检服务，请重新启动应用。";
             IntegrityTargetStatus = "不可用";
             SetIntegritySeverity(IntegrityStatusKind.Error);
+            SetIntegritySafety(IntegritySafety.Blocked);
             SetActionAvailability(
                 _scanAllowsInstall,
                 _scanAllowsRestore,
-                _scanAllowsCloseQqInstallAndRestart,
+                _scanAllowsCloseQqAndInstall,
                 canApplyIntegrity: false,
-                canRestoreIntegrity: false);
+                canRestoreIntegrity: false,
+                canCloseQqForIntegrity: false,
+                canLaunchQq: _scanAllowsLaunchQq);
             return;
         }
 
@@ -848,12 +1312,15 @@ public partial class MainViewModel : ViewModelBase
             IntegrityDetail = exception.Message;
             IntegrityTargetStatus = "扫描失败";
             SetIntegritySeverity(IntegrityStatusKind.Error);
+            SetIntegritySafety(IntegritySafety.Blocked);
             SetActionAvailability(
                 _scanAllowsInstall,
                 _scanAllowsRestore,
-                _scanAllowsCloseQqInstallAndRestart,
+                _scanAllowsCloseQqAndInstall,
                 canApplyIntegrity: false,
-                canRestoreIntegrity: false);
+                canRestoreIntegrity: false,
+                canCloseQqForIntegrity: false,
+                canLaunchQq: _scanAllowsLaunchQq);
         }
     }
 
@@ -874,6 +1341,7 @@ public partial class MainViewModel : ViewModelBase
         };
         IntegrityStatus = DetermineIntegrityStatus(result);
         IntegrityDetail = result.Summary;
+        SetIntegritySafety(DetermineIntegritySafety(result));
         SetIntegritySeverity(
             !result.IsPlatformSupported || result.IsQqRunning
                 ? IntegrityStatusKind.Warning
@@ -881,9 +1349,12 @@ public partial class MainViewModel : ViewModelBase
         SetActionAvailability(
             _scanAllowsInstall,
             _scanAllowsRestore,
-            _scanAllowsCloseQqInstallAndRestart,
+            _scanAllowsCloseQqAndInstall,
             result.CanApply,
-            result.CanRestore);
+            result.CanRestore,
+            result.IsPlatformSupported &&
+                result.Targets.Any(target => target.State == QqntIntegrityState.ReadyToPatch),
+            _scanAllowsLaunchQq);
     }
 
     /// <summary>
@@ -924,7 +1395,7 @@ public partial class MainViewModel : ViewModelBase
             return "部分版本尚未处理";
         }
 
-        return result.IsQqRunning ? "待关闭（QQ 正在运行）" : "完整性自检会退出 QQ";
+        return result.IsQqRunning ? "待关闭（QQ 正在运行）" : "检测有效，等待处理";
     }
 
     /// <summary>
@@ -952,6 +1423,36 @@ public partial class MainViewModel : ViewModelBase
     }
 
     /// <summary>
+    /// Determines whether integrity can be ignored, must be patched first, or cannot be handled safely.
+    /// </summary>
+    /// <param name="result">Verified integrity snapshot returned by the core service.</param>
+    /// <returns>The workflow gate used to keep patch actions in a safe order.</returns>
+    private static IntegritySafety DetermineIntegritySafety(QqntIntegrityScanResult result)
+    {
+        if (!result.IsPlatformSupported ||
+            result.Targets.Any(target =>
+                target.State is QqntIntegrityState.Unsupported or QqntIntegrityState.Unreadable))
+        {
+            return IntegritySafety.Blocked;
+        }
+
+        if (result.Targets.Any(target => target.State == QqntIntegrityState.ReadyToPatch))
+        {
+            return IntegritySafety.Pending;
+        }
+
+        if (result.Targets.All(target =>
+                target.State is QqntIntegrityState.Patched or QqntIntegrityState.SkipPatched))
+        {
+            return IntegritySafety.Ready;
+        }
+
+        return result.Targets.Count == 0
+            ? IntegritySafety.NotApplicable
+            : IntegritySafety.Unknown;
+    }
+
+    /// <summary>
     /// Replaces integrity rows and raises the two complementary collection-state properties once.
     /// </summary>
     /// <param name="targets">New integrity rows in display order.</param>
@@ -965,6 +1466,14 @@ public partial class MainViewModel : ViewModelBase
 
         OnPropertyChanged(nameof(HasIntegrityTargets));
         OnPropertyChanged(nameof(HasNoIntegrityTargets));
+        OnPropertyChanged(nameof(IsIntegrityPending));
+        OnPropertyChanged(nameof(ShowApplyIntegrityAction));
+        OnPropertyChanged(nameof(ShowCloseQqApplyIntegrityAction));
+        OnPropertyChanged(nameof(IntegrityBlocksPatch));
+        OnPropertyChanged(nameof(ShowRestoreIntegrityAction));
+        OnPropertyChanged(nameof(ShowIdleFooter));
+        OnPropertyChanged(nameof(PrimaryActionHint));
+        RefreshPatchCommandAvailability();
     }
 
     /// <summary>
@@ -976,6 +1485,9 @@ public partial class MainViewModel : ViewModelBase
         IsIntegritySuccess = kind == IntegrityStatusKind.Success;
         IsIntegrityWarning = kind == IntegrityStatusKind.Warning;
         IsIntegrityError = kind == IntegrityStatusKind.Error;
+        OnPropertyChanged(nameof(IntegrityTone));
+        OnPropertyChanged(nameof(IntegrityBadgeTone));
+        OnPropertyChanged(nameof(ShowIdleFooter));
     }
 
     /// <summary>
@@ -992,6 +1504,18 @@ public partial class MainViewModel : ViewModelBase
 
         OnPropertyChanged(nameof(HasTargets));
         OnPropertyChanged(nameof(HasNoTargets));
+        OnPropertyChanged(nameof(IsPatchInstalled));
+        OnPropertyChanged(nameof(ShowStandardInstallAction));
+        OnPropertyChanged(nameof(ShowCloseQqAndInstall));
+        OnPropertyChanged(nameof(ShowLaunchQqAction));
+        OnPropertyChanged(nameof(ShowRestoreAction));
+        OnPropertyChanged(nameof(ShowIdleFooter));
+        OnPropertyChanged(nameof(HasLaunchableQqOrRunning));
+        OnPropertyChanged(nameof(EnvironmentStageStatus));
+        OnPropertyChanged(nameof(PatchStageStatus));
+        OnPropertyChanged(nameof(LaunchStageStatus));
+        OnPropertyChanged(nameof(PrimaryActionHint));
+        RefreshPatchCommandAvailability();
     }
 
     /// <summary>
@@ -999,31 +1523,120 @@ public partial class MainViewModel : ViewModelBase
     /// </summary>
     /// <param name="canInstall">Whether the latest scan permits a complete installation.</param>
     /// <param name="canRestore">Whether the latest scan found a compatible backup to restore.</param>
-    /// <param name="canCloseQqInstallAndRestart">Whether the running-QQ workflow is allowed.</param>
+    /// <param name="canCloseQqAndInstall">Whether closing QQ for installation is allowed.</param>
     /// <param name="canApplyIntegrity">Whether the QQNT.dll integrity self-check can be disabled.</param>
     /// <param name="canRestoreIntegrity">Whether patched QQNT.dll files can be restored.</param>
+    /// <param name="canCloseQqForIntegrity">Whether closing QQ for the integrity workflow is allowed.</param>
+    /// <param name="canLaunchQq">Whether the installed QQ executable is available for a guarded launch.</param>
     private void SetActionAvailability(
         bool canInstall,
         bool canRestore,
-        bool canCloseQqInstallAndRestart,
+        bool canCloseQqAndInstall,
         bool canApplyIntegrity,
-        bool canRestoreIntegrity)
+        bool canRestoreIntegrity,
+        bool canCloseQqForIntegrity,
+        bool canLaunchQq)
     {
         _scanAllowsInstall = canInstall;
         _scanAllowsRestore = canRestore;
-        _scanAllowsCloseQqInstallAndRestart = canCloseQqInstallAndRestart;
+        _scanAllowsCloseQqAndInstall = canCloseQqAndInstall;
         _scanAllowsIntegrityApply = canApplyIntegrity;
         _scanAllowsIntegrityRestore = canRestoreIntegrity;
+        _scanAllowsCloseQqForIntegrity = canCloseQqForIntegrity;
+        _scanAllowsLaunchQq = canLaunchQq;
+        OnPropertyChanged(nameof(ShowRestoreIntegrityAction));
+        OnPropertyChanged(nameof(ShowCloseQqApplyIntegrityAction));
+        RefreshPatchCommandAvailability();
+    }
+
+    /// <summary>
+    /// Raises patch action and command state after either scan determines a workflow gate.
+    /// </summary>
+    private void RefreshPatchCommandAvailability()
+    {
         OnPropertyChanged(nameof(CanInstall));
         OnPropertyChanged(nameof(CanRestore));
-        OnPropertyChanged(nameof(CanCloseQqInstallAndRestart));
+        OnPropertyChanged(nameof(CanCloseQqAndInstall));
+        OnPropertyChanged(nameof(CanCloseQqApplyIntegrity));
+        OnPropertyChanged(nameof(CanLaunchQqAction));
         OnPropertyChanged(nameof(CanApplyIntegrity));
         OnPropertyChanged(nameof(CanRestoreIntegrity));
+        OnPropertyChanged(nameof(ShowStandardInstallAction));
+        OnPropertyChanged(nameof(ShowCloseQqAndInstall));
+        OnPropertyChanged(nameof(ShowCloseQqApplyIntegrityAction));
+        OnPropertyChanged(nameof(ShowApplyIntegrityAction));
+        OnPropertyChanged(nameof(ShowLaunchQqAction));
+        OnPropertyChanged(nameof(ShowRestoreAction));
+        OnPropertyChanged(nameof(ShowIdleFooter));
+        OnPropertyChanged(nameof(HasLaunchableQqOrRunning));
+        OnPropertyChanged(nameof(EnvironmentStageStatus));
+        OnPropertyChanged(nameof(IntegrityStageStatus));
+        OnPropertyChanged(nameof(PatchStageStatus));
+        OnPropertyChanged(nameof(LaunchStageStatus));
+        OnPropertyChanged(nameof(PrimaryActionHint));
         InstallCommand.NotifyCanExecuteChanged();
         RestoreCommand.NotifyCanExecuteChanged();
-        CloseQqInstallAndRestartCommand.NotifyCanExecuteChanged();
+        CloseQqAndInstallCommand.NotifyCanExecuteChanged();
+        CloseQqApplyIntegrityCommand.NotifyCanExecuteChanged();
+        LaunchQqCommand.NotifyCanExecuteChanged();
         ApplyIntegrityCommand.NotifyCanExecuteChanged();
         RestoreIntegrityCommand.NotifyCanExecuteChanged();
+    }
+
+    /// <summary>
+    /// Applies the integrity workflow gate and raises the properties that depend on it.
+    /// </summary>
+    /// <param name="safety">New integrity safety state.</param>
+    private void SetIntegritySafety(IntegritySafety safety)
+    {
+        if (_integritySafety == safety)
+        {
+            return;
+        }
+
+        _integritySafety = safety;
+        OnPropertyChanged(nameof(IsIntegrityBlocked));
+        OnPropertyChanged(nameof(IntegrityBlocksPatch));
+        OnPropertyChanged(nameof(ShowApplyIntegrityAction));
+        OnPropertyChanged(nameof(ShowCloseQqApplyIntegrityAction));
+        OnPropertyChanged(nameof(ShowLaunchQqAction));
+        OnPropertyChanged(nameof(CanLaunchQqAction));
+        OnPropertyChanged(nameof(ShowIdleFooter));
+        OnPropertyChanged(nameof(HasLaunchableQqOrRunning));
+        OnPropertyChanged(nameof(PrimaryActionHint));
+        RefreshPatchCommandAvailability();
+    }
+
+    /// <summary>
+    /// Replaces a generic scan summary with the next safe action when integrity gates installation.
+    /// </summary>
+    private void ApplyIntegrityReadinessStatus()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        if (IsIntegrityPending &&
+            (_scanAllowsInstall || _scanAllowsCloseQqAndInstall || IsPatchInstalled))
+        {
+            SetStatus(
+                IsQqRunning ? "QQ 正在运行 · 先处理自检" : "先关闭完整性自检",
+                IsQqRunning
+                    ? "主操作会关闭 QQ 并处理自检，完成后保持关闭。"
+                    : "补丁版 QQ 启动约 15 分钟后会退出；先关闭自检。",
+                StatusSeverity.Warning);
+            return;
+        }
+
+        if (IsIntegrityBlocked &&
+            (_scanAllowsInstall || _scanAllowsCloseQqAndInstall || IsPatchInstalled))
+        {
+            SetStatus(
+                "无法安全验证完整性自检",
+                "QQNT.dll 布局无法安全识别，请恢复原始文件或等待适配。",
+                StatusSeverity.Error);
+        }
     }
 
     /// <summary>
@@ -1035,6 +1648,7 @@ public partial class MainViewModel : ViewModelBase
     {
         IsBusy = isBusy;
         BusyText = isBusy ? busyText ?? "正在处理..." : string.Empty;
+        OnPropertyChanged(nameof(PrimaryActionHint));
     }
 
     /// <summary>
@@ -1050,6 +1664,8 @@ public partial class MainViewModel : ViewModelBase
         IsStatusSuccess = severity == StatusSeverity.Success;
         IsStatusWarning = severity == StatusSeverity.Warning;
         IsStatusError = severity == StatusSeverity.Error;
+        OnPropertyChanged(nameof(StatusTone));
+        OnPropertyChanged(nameof(PrimaryActionHint));
     }
 
     /// <summary>
@@ -1062,9 +1678,11 @@ public partial class MainViewModel : ViewModelBase
         SetActionAvailability(
             canInstall: false,
             canRestore: false,
-            canCloseQqInstallAndRestart: false,
+            canCloseQqAndInstall: false,
             canApplyIntegrity: _scanAllowsIntegrityApply,
-            canRestoreIntegrity: _scanAllowsIntegrityRestore);
+            canRestoreIntegrity: _scanAllowsIntegrityRestore,
+            canCloseQqForIntegrity: false,
+            canLaunchQq: false);
 
         string detail = exception switch
         {
@@ -1089,9 +1707,11 @@ public partial class MainViewModel : ViewModelBase
         SetActionAvailability(
             _scanAllowsInstall,
             _scanAllowsRestore,
-            _scanAllowsCloseQqInstallAndRestart,
+            _scanAllowsCloseQqAndInstall,
             canApplyIntegrity: false,
-            canRestoreIntegrity: false);
+            canRestoreIntegrity: false,
+            canCloseQqForIntegrity: false,
+            canLaunchQq: _scanAllowsLaunchQq);
 
         IntegrityStatus = operationTitle;
         IntegrityDetail = exception switch
@@ -1158,8 +1778,10 @@ public partial class MainViewModel : ViewModelBase
     /// </summary>
     /// <returns>A platform-specific explanation shown before the first scan completes.</returns>
     private static string GetPlatformDetail() => OperatingSystem.IsWindows()
-        ? "支持 Windows QQ NT，扫描过程不会修改文件。"
-        : "界面可在当前平台运行，但 QQ 文件修改功能暂未开放。";
+        ? "支持 Windows x64 QQ NT，扫描过程不会修改文件。"
+        : OperatingSystem.IsMacOS()
+            ? "支持 macOS Intel 版 QQ NT；扫描过程不会修改文件。"
+            : "界面可在当前平台运行，但 QQ 文件修改功能暂未开放。";
 
     private enum StatusSeverity
     {
@@ -1173,5 +1795,14 @@ public partial class MainViewModel : ViewModelBase
         Success,
         Warning,
         Error,
+    }
+
+    private enum IntegritySafety
+    {
+        Unknown,
+        NotApplicable,
+        Pending,
+        Ready,
+        Blocked,
     }
 }

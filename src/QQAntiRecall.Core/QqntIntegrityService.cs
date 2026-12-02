@@ -197,7 +197,7 @@ public sealed class QqntIntegrityService : IQqntIntegrityService
     {
         var normalizedRoot = NormalizeInstallRoot(installRoot);
         var isRunning = _runtime.IsQqRunning();
-        if (!_runtime.IsWindows)
+        if (_runtime.Platform != QqPlatform.Windows)
         {
             return new QqntIntegrityScanResult(
                 normalizedRoot,
@@ -206,7 +206,7 @@ public sealed class QqntIntegrityService : IQqntIntegrityService
                 [],
                 CanApply: false,
                 CanRestore: false,
-                "当前平台仅支持扫描界面；QQNT.dll 完整性自检补丁暂仅支持 Windows QQ。");
+                "当前平台没有 QQNT.dll 完整性自检；防撤回补丁无需额外处理。");
         }
 
         var targets = new List<QqntIntegrityTargetResult>();
@@ -333,7 +333,9 @@ public sealed class QqntIntegrityService : IQqntIntegrityService
             throw new InvalidDataException("目标状态在写入前发生变化，已中止本次操作。");
         }
 
-        var patched = QqntIntegrityCatalog.GetPatchedBytes(QqntIntegrityPatchVariant.Soft);
+        var patched = QqntIntegrityCatalog.GetPatchedBytes(
+            site.Layout,
+            QqntIntegrityPatchVariant.Soft);
         stream.Position = site.JumpFileOffset;
         stream.Write(patched);
         stream.Flush(flushToDisk: true);

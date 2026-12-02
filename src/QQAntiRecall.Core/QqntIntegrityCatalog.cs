@@ -31,12 +31,24 @@ internal enum QqntIntegrityPatchVariant
 }
 
 /// <summary>
+/// Identifies the verified byte layout of the QQNT.dll delayed integrity check.
+/// </summary>
+internal enum QqntIntegrityLayout
+{
+    /// <summary>QQ layouts whose failure path uses a short conditional jump.</summary>
+    Legacy,
+
+    /// <summary>QQ 9.9.38 and compatible layouts whose failure path uses a near conditional jump.</summary>
+    Modern,
+}
+
+/// <summary>
 /// Holds the verified byte signatures that identify the QQ 9.9.3x delayed integrity check in QQNT.dll.
 /// </summary>
 internal static class QqntIntegrityCatalog
 {
     /// <summary>
-    /// Full 17-byte prologue of the shared verification function (VA 0x511CB0 in 9.9.37-54276).
+    /// Full prologue of the shared verification function.
     /// </summary>
     internal const string ValidationFunctionPrologue =
         "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC 28 04 00 00";
@@ -87,16 +99,48 @@ internal static class QqntIntegrityCatalog
     /// </summary>
     internal const string SoftPatchedBytes = "90 90";
 
+    /// <summary>
+    /// QQ 9.9.38 layout: prepare the verification argument, call the shared checker, then branch past
+    /// the failure handler when the checker reports success.
+    /// </summary>
+    internal const string ModernOriginalPattern =
+        "31 C9 E8 ?? ?? ?? ?? 84 C0 0F 85 ?? ?? ?? ??";
+
+    /// <summary>
+    /// The same QQ 9.9.38 site after the conditional failure branch is made unconditional.
+    /// </summary>
+    internal const string ModernPatchedPattern =
+        "31 C9 E8 ?? ?? ?? ?? 84 C0 90 E9 ?? ?? ?? ??";
+
+    /// <summary>Offset of the verification call instruction in the modern layout.</summary>
+    internal const int ModernCallOffset = 2;
+
+    /// <summary>Offset of the verification call's rel32 operand in the modern layout.</summary>
+    internal const int ModernCallRelativeOffset = 3;
+
+    /// <summary>Offset of the near conditional branch in the modern layout.</summary>
+    internal const int ModernBranchOffset = 9;
+
+    /// <summary>Original near branch that skips the failure handler on a successful check.</summary>
+    internal const string ModernOriginalBranchBytes = "0F 85";
+
+    /// <summary>Replacement that always jumps over the failure handler while retaining its rel32 target.</summary>
+    internal const string ModernPatchedBranchBytes = "90 E9";
+
     private const byte CallOpcode = 0xE8;
     private const byte FailedTestOpcode = 0x84;
     private const byte FailedTestSecondByte = 0xC0;
 
     private static readonly byte?[] Anchor = WildcardPattern.Parse(AnchorPattern);
+    private static readonly byte?[] ModernOriginal = WildcardPattern.Parse(ModernOriginalPattern);
+    private static readonly byte?[] ModernPatched = WildcardPattern.Parse(ModernPatchedPattern);
 
     private static readonly byte[] SkipOriginalPrefix = Parse(SkipOriginalPrefixBytes);
     private static readonly byte[] SkipPatched = Parse(SkipPatchedBytes);
     private static readonly byte[] SoftOriginal = Parse(SoftOriginalBytes);
     private static readonly byte[] SoftPatched = Parse(SoftPatchedBytes);
+    private static readonly byte[] ModernOriginalBranch = Parse(ModernOriginalBranchBytes);
+    private static readonly byte[] ModernPatchedBranch = Parse(ModernPatchedBranchBytes);
     private static readonly byte[] Prologue = Parse(ValidationFunctionPrologue);
 
     /// <summary>
@@ -105,9 +149,24 @@ internal static class QqntIntegrityCatalog
     internal static byte?[] AnchorBytes => Anchor;
 
     /// <summary>
+    /// Gets the original QQ 9.9.38 layout signature.
+    /// </summary>
+    internal static byte?[] ModernOriginalBytes => ModernOriginal;
+
+    /// <summary>
+    /// Gets the patched QQ 9.9.38 layout signature.
+    /// </summary>
+    internal static byte?[] ModernPatchedBytes => ModernPatched;
+
+    /// <summary>
     /// Gets the number of bytes that must be read from an anchor candidate before it can be classified.
     /// </summary>
     internal static int WindowLength => Anchor.Length + 1;
+
+    /// <summary>
+    /// Gets the number of bytes required to classify a modern layout candidate.
+    /// </summary>
+    internal static int ModernWindowLength => ModernOriginal.Length;
 
     /// <summary>
     /// Gets the number of bytes of the verification function prologue that must appear at the call target.
@@ -161,6 +220,29 @@ internal static class QqntIntegrityCatalog
     }
 
     /// <summary>
+    /// Classifies a QQ 9.9.38 layout candidate while retaining the relocation operand.
+    /// </summary>
+    /// <param name="window">Bytes starting at the modern layout signature.</param>
+    /// <returns>The recognised byte state.</returns>
+    internal static QqntIntegrityByteState ClassifyModernBytes(ReadOnlySpan<byte> window)
+    {
+        if (window.Length < ModernWindowLength)
+        {
+            throw new ArgumentException("Modern anchor window is too short.", nameof(window));
+        }
+
+        var branch = window.Slice(ModernBranchOffset, ModernPatchedBranch.Length);
+        if (branch.SequenceEqual(ModernPatchedBranch))
+        {
+            return QqntIntegrityByteState.SoftPatched;
+        }
+
+        return branch.SequenceEqual(ModernOriginalBranch)
+            ? QqntIntegrityByteState.Original
+            : QqntIntegrityByteState.Unknown;
+    }
+
+    /// <summary>
     /// Produces the replacement bytes for one variant at its site.
     /// </summary>
     /// <param name="variant">Variant to write.</param>
@@ -170,6 +252,24 @@ internal static class QqntIntegrityCatalog
         QqntIntegrityPatchVariant.Skip => SkipPatched,
         _ => SoftPatched,
     };
+
+    /// <summary>
+    /// Produces the replacement bytes for one variant at its layout-specific site.
+    /// </summary>
+    /// <param name="layout">Detected byte layout.</param>
+    /// <param name="variant">Variant to write.</param>
+    /// <returns>The replacement bytes for that layout and variant.</returns>
+    internal static byte[] GetPatchedBytes(QqntIntegrityLayout layout, QqntIntegrityPatchVariant variant)
+    {
+        if (layout == QqntIntegrityLayout.Modern)
+        {
+            return variant == QqntIntegrityPatchVariant.Soft
+                ? ModernPatchedBranch
+                : throw new NotSupportedException("The modern layout does not expose the legacy skip variant.");
+        }
+
+        return GetPatchedBytes(variant);
+    }
 
     /// <summary>
     /// Gets the offset of one variant relative to the located anchor.
@@ -189,6 +289,15 @@ internal static class QqntIntegrityCatalog
     /// <returns>The offset from the anchor start.</returns>
     internal static int GetFailureJumpOffset(QqntIntegrityPatchVariant variant) =>
         GetSiteOffset(variant) + (variant == QqntIntegrityPatchVariant.Skip ? SoftJumpOffsetFromSkip : 0);
+
+    /// <summary>
+    /// Gets the offset of one layout-specific patch site relative to the located signature.
+    /// </summary>
+    /// <param name="layout">Detected byte layout.</param>
+    /// <param name="variant">Variant whose offset is required.</param>
+    /// <returns>The offset from the signature start.</returns>
+    internal static int GetSiteOffset(QqntIntegrityLayout layout, QqntIntegrityPatchVariant variant) =>
+        layout == QqntIntegrityLayout.Modern ? ModernBranchOffset : GetSiteOffset(variant);
 
     /// <summary>
     /// Gets every byte range this tool is allowed to rewrite, relative to the anchor start.

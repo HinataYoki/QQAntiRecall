@@ -15,6 +15,7 @@ public static class AvaloniaTestApp
     /// </summary>
     public static AppBuilder BuildAvaloniaApp() =>
         AppBuilder.Configure<App>()
+            .UseAntiRecallArc()
             .UseSkia()
             .UseHeadless(new AvaloniaHeadlessPlatformOptions
             {

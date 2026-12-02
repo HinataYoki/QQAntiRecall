@@ -26,8 +26,37 @@ public sealed class MainViewModelTests
         Assert.True(viewModel.HasTargets);
         Assert.False(viewModel.HasNoTargets);
         Assert.True(viewModel.CanInstall);
-        Assert.True(viewModel.IsStatusWarning);
+        Assert.True(viewModel.IsStatusSuccess);
+        Assert.Equal("版本已核验，安装前会自动备份。", viewModel.StatusDetail);
+        Assert.Contains("原始 1 / 已补丁 0", Assert.Single(viewModel.Targets).SignatureSummary);
         Assert.Equal(1, core.ScanCallCount);
+    }
+
+    /// <summary>
+    /// Verifies returning to the window refreshes QQ process state changed outside the application.
+    /// </summary>
+    [Fact]
+    public async Task RefreshFromHostAsync_WhenQqStartedExternally_UpdatesRunningState()
+    {
+        FakeAntiRecallService core = new()
+        {
+            DiscoveredPath = @"D:\Tencent\QQNT",
+            ScanResult = CreateScan(canInstall: true),
+        };
+        MainViewModel viewModel = new(core, new FakeQqntIntegrityService(), new FakeUserInteractionService());
+        await viewModel.Initialization;
+
+        Assert.False(viewModel.IsQqRunning);
+        Assert.True(viewModel.ShowStandardInstallAction);
+
+        core.ScanResult = CreateScan(isQqRunning: true);
+        await viewModel.RefreshFromHostAsync();
+
+        Assert.Equal(2, core.ScanCallCount);
+        Assert.True(viewModel.IsQqRunning);
+        Assert.True(viewModel.ShowCloseQqAndInstall);
+        Assert.False(viewModel.ShowStandardInstallAction);
+        Assert.Equal("QQ 正在运行", viewModel.StatusTitle);
     }
 
     /// <summary>
@@ -103,22 +132,53 @@ public sealed class MainViewModelTests
     }
 
     /// <summary>
-    /// Verifies a running QQ exposes the dedicated action and completes the confirmed close-install-restart workflow.
+    /// Verifies a successful closed-QQ installation exposes the launch action instead of restarting automatically.
     /// </summary>
     [Fact]
-    public async Task CloseQqInstallAndRestartCommand_WhenQqIsRunning_UsesDedicatedWorkflow()
+    public async Task InstallCommand_WhenSucceeded_OffersLaunchAndKeepsQqStopped()
+    {
+        AntiRecallScanResult installedScan = CreateScan(
+            state: TargetPatchState.Installed,
+            canLaunchQq: true);
+        FakeAntiRecallService core = new()
+        {
+            DiscoveredPath = @"D:\Tencent\QQNT",
+            ScanResult = CreateScan(canInstall: true),
+            InstallResult = new PatchOperationResult(
+                installedScan,
+                "防撤回已安装。",
+                Succeeded: true),
+        };
+        MainViewModel viewModel = new(core, new FakeQqntIntegrityService(), new FakeUserInteractionService());
+        await viewModel.Initialization;
+
+        await viewModel.InstallCommand.ExecuteAsync(null);
+
+        Assert.False(viewModel.IsQqRunning);
+        Assert.True(viewModel.IsPatchInstalled);
+        Assert.True(viewModel.ShowLaunchQqAction);
+        Assert.True(viewModel.CanLaunchQqAction);
+        Assert.False(viewModel.ShowStandardInstallAction);
+        Assert.Equal("安装完成", viewModel.StatusTitle);
+    }
+
+    /// <summary>
+    /// Verifies a running QQ exposes the dedicated action and completes the confirmed close-install workflow.
+    /// </summary>
+    [Fact]
+    public async Task CloseQqAndInstallCommand_WhenQqIsRunning_LeavesQqStoppedAndOffersLaunch()
     {
         AntiRecallScanResult runningScan = CreateScan(isQqRunning: true);
-        AntiRecallScanResult restartedScan = CreateScan(
+        AntiRecallScanResult installedScan = CreateScan(
             state: TargetPatchState.Installed,
-            isQqRunning: true);
+            canLaunchQq: true);
         FakeAntiRecallService core = new()
         {
             DiscoveredPath = @"D:\Tencent\QQNT",
             ScanResult = runningScan,
-            CloseQqInstallAndRestartResult = new PatchOperationResult(
-                restartedScan,
-                "防撤回已安装，QQ 已重新启动。",
+            CloseQqAndInstallResult = new PatchOperationResult(
+                installedScan,
+                "防撤回已安装。QQ 已保持关闭，可点击“启动 QQ”。",
                 Succeeded: true),
         };
         FakeUserInteractionService interaction = new();
@@ -126,18 +186,176 @@ public sealed class MainViewModelTests
         await viewModel.Initialization;
 
         Assert.True(viewModel.IsQqRunning);
-        Assert.True(viewModel.ShowCloseQqInstallAndRestart);
+        Assert.True(viewModel.ShowCloseQqAndInstall);
         Assert.False(viewModel.ShowStandardInstallAction);
-        Assert.True(viewModel.CanCloseQqInstallAndRestart);
+        Assert.True(viewModel.CanCloseQqAndInstall);
         Assert.False(viewModel.CanInstall);
+        Assert.Equal("QQ 正在运行", viewModel.StatusTitle);
+        Assert.Contains("完成后保持关闭", viewModel.StatusDetail);
+        Assert.True(viewModel.IsStatusWarning);
 
-        await viewModel.CloseQqInstallAndRestartCommand.ExecuteAsync(null);
+        await viewModel.CloseQqAndInstallCommand.ExecuteAsync(null);
 
-        Assert.Equal(1, interaction.CloseQqInstallConfirmationCount);
-        Assert.Equal(1, core.CloseQqInstallAndRestartCallCount);
+        Assert.Equal(1, interaction.CloseQqAndInstallConfirmationCount);
+        Assert.Equal(1, core.CloseQqAndInstallCallCount);
         Assert.True(viewModel.IsStatusSuccess);
-        Assert.Equal("安装完成，QQ 已重启", viewModel.StatusTitle);
-        Assert.Equal("备份可用", viewModel.BackupStatus);
+        Assert.Equal("安装完成，QQ 已关闭", viewModel.StatusTitle);
+        Assert.False(viewModel.IsQqRunning);
+        Assert.True(viewModel.ShowLaunchQqAction);
+        Assert.True(viewModel.CanLaunchQqAction);
+        Assert.Equal("历史备份可用", viewModel.BackupStatus);
+    }
+
+    /// <summary>
+    /// Verifies declining the process-close confirmation never reaches the core workflow.
+    /// </summary>
+    [Fact]
+    public async Task CloseQqAndInstallCommand_WhenConfirmationDeclined_DoesNotCloseOrInstall()
+    {
+        FakeAntiRecallService core = new()
+        {
+            DiscoveredPath = @"D:\Tencent\QQNT",
+            ScanResult = CreateScan(isQqRunning: true),
+        };
+        FakeUserInteractionService interaction = new() { ConfirmCloseQqAndInstallResult = false };
+        MainViewModel viewModel = new(core, new FakeQqntIntegrityService(), interaction);
+        await viewModel.Initialization;
+
+        await viewModel.CloseQqAndInstallCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, interaction.CloseQqAndInstallConfirmationCount);
+        Assert.Equal(0, core.CloseQqAndInstallCallCount);
+        Assert.True(viewModel.IsQqRunning);
+        Assert.True(viewModel.ShowCloseQqAndInstall);
+    }
+
+    /// <summary>
+    /// Verifies the post-install launch action starts QQ once and immediately refreshes the process UI.
+    /// </summary>
+    [Fact]
+    public async Task LaunchQqCommand_WhenPatchIsInstalled_LaunchesAndHidesAction()
+    {
+        FakeAntiRecallService core = new()
+        {
+            DiscoveredPath = @"D:\Tencent\QQNT",
+            ScanResult = CreateScan(
+                state: TargetPatchState.Installed,
+                canLaunchQq: true),
+            LaunchResult = new QqLaunchResult("QQ 已启动。", Succeeded: true),
+        };
+        MainViewModel viewModel = new(core, new FakeQqntIntegrityService(), new FakeUserInteractionService());
+        await viewModel.Initialization;
+
+        Assert.True(viewModel.ShowLaunchQqAction);
+        Assert.True(viewModel.CanLaunchQqAction);
+
+        await viewModel.LaunchQqCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, core.LaunchQqCallCount);
+        Assert.True(viewModel.IsQqRunning);
+        Assert.False(viewModel.ShowLaunchQqAction);
+        Assert.Equal("QQ 已启动", viewModel.StatusTitle);
+        Assert.True(viewModel.IsStatusSuccess);
+        Assert.True(viewModel.ShowIdleFooter);
+    }
+
+    /// <summary>
+    /// Verifies a launch failure remains actionable and never pretends the process was started.
+    /// </summary>
+    [Fact]
+    public async Task LaunchQqCommand_WhenLaunchFails_KeepsActionAvailable()
+    {
+        FakeAntiRecallService core = new()
+        {
+            DiscoveredPath = @"D:\Tencent\QQNT",
+            ScanResult = CreateScan(
+                state: TargetPatchState.Installed,
+                canLaunchQq: true),
+            LaunchResult = new QqLaunchResult("QQ 启动失败：访问被拒绝。"),
+        };
+        MainViewModel viewModel = new(core, new FakeQqntIntegrityService(), new FakeUserInteractionService());
+        await viewModel.Initialization;
+
+        await viewModel.LaunchQqCommand.ExecuteAsync(null);
+
+        Assert.False(viewModel.IsQqRunning);
+        Assert.True(viewModel.ShowLaunchQqAction);
+        Assert.Equal("QQ 未能启动", viewModel.StatusTitle);
+        Assert.True(viewModel.IsStatusError);
+    }
+
+    /// <summary>
+    /// Verifies a running QQ is closed before the pending integrity self-check is disabled.
+    /// </summary>
+    [Fact]
+    public async Task CloseQqApplyIntegrityCommand_WhenQqIsRunning_ClosesThenAppliesIntegrity()
+    {
+        FakeAntiRecallService core = new()
+        {
+            DiscoveredPath = @"D:\Tencent\QQNT",
+            ScanResult = CreateScan(canInstall: true, isQqRunning: true),
+            CloseQqResult = new QqCloseResult(
+                CreateScan(canInstall: true),
+                "QQ 已完全关闭，未修改任何 QQ 文件。",
+                Succeeded: true),
+        };
+        QqntIntegrityScanResult patchedScan = FakeQqntIntegrityService.CreateIntegrityScan(
+            QqntIntegrityState.Patched,
+            canApply: false,
+            canRestore: true);
+        FakeQqntIntegrityService integrity = new()
+        {
+            ScanResult = FakeQqntIntegrityService.CreateIntegrityScan(
+                isQqRunning: true),
+            ApplyResult = new QqntIntegrityOperationResult(
+                patchedScan,
+                "已关闭 1 个 QQNT.dll 的完整性自检。",
+                Succeeded: true),
+        };
+        FakeUserInteractionService interaction = new();
+        MainViewModel viewModel = new(core, integrity, interaction);
+        await viewModel.Initialization;
+
+        Assert.True(viewModel.ShowCloseQqApplyIntegrityAction);
+        Assert.True(viewModel.CanCloseQqApplyIntegrity);
+        Assert.False(viewModel.ShowApplyIntegrityAction);
+
+        await viewModel.CloseQqApplyIntegrityCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, interaction.CloseQqForIntegrityConfirmationCount);
+        Assert.Equal(1, core.CloseQqCallCount);
+        Assert.Equal(1, integrity.ApplyCallCount);
+        Assert.False(viewModel.IsQqRunning);
+        Assert.Equal("自检已关闭，QQ 保持关闭", viewModel.StatusTitle);
+        Assert.True(viewModel.ShowStandardInstallAction);
+    }
+
+    /// <summary>
+    /// Verifies declining the close-for-integrity confirmation leaves QQ running and files untouched.
+    /// </summary>
+    [Fact]
+    public async Task CloseQqApplyIntegrityCommand_WhenConfirmationDeclined_DoesNotClose()
+    {
+        FakeAntiRecallService core = new()
+        {
+            DiscoveredPath = @"D:\Tencent\QQNT",
+            ScanResult = CreateScan(canInstall: true, isQqRunning: true),
+        };
+        FakeQqntIntegrityService integrity = new()
+        {
+            ScanResult = FakeQqntIntegrityService.CreateIntegrityScan(
+                isQqRunning: true),
+        };
+        FakeUserInteractionService interaction = new() { ConfirmCloseQqForIntegrityResult = false };
+        MainViewModel viewModel = new(core, integrity, interaction);
+        await viewModel.Initialization;
+
+        await viewModel.CloseQqApplyIntegrityCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, interaction.CloseQqForIntegrityConfirmationCount);
+        Assert.Equal(0, core.CloseQqCallCount);
+        Assert.Equal(0, integrity.ApplyCallCount);
+        Assert.True(viewModel.IsQqRunning);
     }
 
     /// <summary>
@@ -320,7 +538,10 @@ public sealed class MainViewModelTests
             DiscoveredPath = @"D:\Tencent\QQNT",
             ScanResult = CreateScan(canInstall: true),
         };
-        FakeQqntIntegrityService integrity = new();
+        FakeQqntIntegrityService integrity = new()
+        {
+            ScanResult = FakeQqntIntegrityService.CreateIntegrityScan(),
+        };
         MainViewModel viewModel = new(core, integrity, new FakeUserInteractionService());
 
         await viewModel.Initialization;
@@ -331,15 +552,17 @@ public sealed class MainViewModelTests
         Assert.True(target.IsReady);
         Assert.False(target.IsPatched);
         Assert.False(target.HasBackup);
-        Assert.Equal("无备份", target.BackupLabel);
+        Assert.Equal("操作前自动备份", target.BackupLabel);
         Assert.True(viewModel.HasIntegrityTargets);
         Assert.False(viewModel.HasNoIntegrityTargets);
-        Assert.Equal("完整性自检会退出 QQ", viewModel.IntegrityStatus);
+        Assert.Equal("检测有效，等待处理", viewModel.IntegrityStatus);
         Assert.True(viewModel.IsIntegrityWarning);
         Assert.False(viewModel.IsIntegritySuccess);
         Assert.True(viewModel.CanApplyIntegrity);
         Assert.False(viewModel.CanRestoreIntegrity);
-        Assert.Equal("已找到可安装版本", viewModel.StatusTitle);
+        Assert.Equal("先关闭完整性自检", viewModel.StatusTitle);
+        Assert.True(viewModel.IntegrityBlocksPatch);
+        Assert.False(viewModel.CanInstall);
         Assert.Equal(1, integrity.ScanCallCount);
     }
 
@@ -360,6 +583,7 @@ public sealed class MainViewModelTests
             canRestore: true);
         FakeQqntIntegrityService integrity = new()
         {
+            ScanResult = FakeQqntIntegrityService.CreateIntegrityScan(),
             ApplyResult = new QqntIntegrityOperationResult(
                 patchedScan,
                 "已关闭 1 个 QQNT.dll 的完整性自检，QQ 不会再因补丁而自动退出。",
@@ -369,6 +593,8 @@ public sealed class MainViewModelTests
         MainViewModel viewModel = new(core, integrity, interaction);
         await viewModel.Initialization;
 
+        Assert.True(viewModel.CanApplyIntegrity);
+
         await viewModel.ApplyIntegrityCommand.ExecuteAsync(null);
 
         Assert.Equal(1, interaction.IntegrityApplyConfirmationCount);
@@ -377,13 +603,14 @@ public sealed class MainViewModelTests
         Assert.Equal("已关闭", target.StatusLabel);
         Assert.True(target.IsPatched);
         Assert.True(target.HasBackup);
+        Assert.Equal("原始字节可还原", target.BackupLabel);
         Assert.True(viewModel.IsIntegritySuccess);
         Assert.Equal("完整性自检已关闭", viewModel.IntegrityStatus);
         Assert.Contains("完整性自检", viewModel.IntegrityDetail);
         Assert.False(viewModel.CanApplyIntegrity);
         Assert.True(viewModel.CanRestoreIntegrity);
         Assert.False(viewModel.IsBusy);
-        Assert.Equal("已找到可安装版本", viewModel.StatusTitle);
+        Assert.Equal("自检已关闭，可以安装防撤回", viewModel.StatusTitle);
     }
 
     /// <summary>
@@ -397,7 +624,10 @@ public sealed class MainViewModelTests
             DiscoveredPath = @"D:\Tencent\QQNT",
             ScanResult = CreateScan(canInstall: true),
         };
-        FakeQqntIntegrityService integrity = new();
+        FakeQqntIntegrityService integrity = new()
+        {
+            ScanResult = FakeQqntIntegrityService.CreateIntegrityScan(),
+        };
         FakeUserInteractionService interaction = new() { ConfirmIntegrityApplyResult = false };
         MainViewModel viewModel = new(core, integrity, interaction);
         await viewModel.Initialization;
@@ -448,10 +678,131 @@ public sealed class MainViewModelTests
     }
 
     /// <summary>
-    /// Verifies an integrity scan failure is contained in its own section and never blocks the patch workflow.
+    /// Verifies a running QQ plus a pending integrity check offers only the safe close-and-repair action.
     /// </summary>
     [Fact]
-    public async Task Initialization_WhenIntegrityScanFails_KeepsPatchWorkflowUsable()
+    public async Task Initialization_WhenQqIsRunningAndIntegrityIsPending_OffersCloseAndRepair()
+    {
+        FakeAntiRecallService core = new()
+        {
+            DiscoveredPath = @"D:\Tencent\QQNT",
+            ScanResult = CreateScan(canInstall: true, isQqRunning: true),
+        };
+        FakeQqntIntegrityService integrity = new()
+        {
+            ScanResult = FakeQqntIntegrityService.CreateIntegrityScan(
+                QqntIntegrityState.ReadyToPatch,
+                canApply: false,
+                isQqRunning: true),
+        };
+        MainViewModel viewModel = new(core, integrity, new FakeUserInteractionService());
+
+        await viewModel.Initialization;
+
+        Assert.True(viewModel.IsQqRunning);
+        Assert.True(viewModel.IsIntegrityPending);
+        Assert.True(viewModel.IntegrityBlocksPatch);
+        Assert.False(viewModel.CanInstall);
+        Assert.False(viewModel.CanCloseQqAndInstall);
+        Assert.False(viewModel.CanApplyIntegrity);
+        Assert.False(viewModel.ShowStandardInstallAction);
+        Assert.False(viewModel.ShowCloseQqAndInstall);
+        Assert.True(viewModel.ShowCloseQqApplyIntegrityAction);
+        Assert.True(viewModel.CanCloseQqApplyIntegrity);
+        Assert.False(viewModel.ShowApplyIntegrityAction);
+        Assert.Equal("QQ 正在运行 · 先处理自检", viewModel.StatusTitle);
+    }
+
+    /// <summary>
+    /// Verifies an idle QQ requires the self-check to be disabled before offering patch installation.
+    /// </summary>
+    [Fact]
+    public async Task Initialization_WhenIntegrityIsPending_RequiresIntegrityBeforeInstall()
+    {
+        FakeAntiRecallService core = new()
+        {
+            DiscoveredPath = @"D:\Tencent\QQNT",
+            ScanResult = CreateScan(canInstall: true),
+        };
+        FakeQqntIntegrityService integrity = new()
+        {
+            ScanResult = FakeQqntIntegrityService.CreateIntegrityScan(),
+        };
+        MainViewModel viewModel = new(core, integrity, new FakeUserInteractionService());
+
+        await viewModel.Initialization;
+
+        Assert.True(viewModel.CanApplyIntegrity);
+        Assert.False(viewModel.CanInstall);
+        Assert.False(viewModel.ShowStandardInstallAction);
+        Assert.True(viewModel.ShowApplyIntegrityAction);
+        Assert.Equal("先关闭完整性自检", viewModel.StatusTitle);
+        Assert.True(viewModel.IsStatusWarning);
+    }
+
+    /// <summary>
+    /// Verifies an unfamiliar QQNT.dll layout blocks installation and exposes a recoverable error.
+    /// </summary>
+    [Fact]
+    public async Task Initialization_WhenIntegrityLayoutIsUnsupported_BlocksPatch()
+    {
+        FakeAntiRecallService core = new()
+        {
+            DiscoveredPath = @"D:\Tencent\QQNT",
+            ScanResult = CreateScan(canInstall: true),
+        };
+        FakeQqntIntegrityService integrity = new()
+        {
+            ScanResult = FakeQqntIntegrityService.CreateIntegrityScan(
+                QqntIntegrityState.Unsupported,
+                canApply: false,
+                canRestore: false),
+        };
+        MainViewModel viewModel = new(core, integrity, new FakeUserInteractionService());
+
+        await viewModel.Initialization;
+
+        Assert.True(viewModel.IsIntegrityBlocked);
+        Assert.True(viewModel.IntegrityBlocksPatch);
+        Assert.False(viewModel.CanInstall);
+        Assert.False(viewModel.CanApplyIntegrity);
+        Assert.False(viewModel.ShowStandardInstallAction);
+        Assert.True(viewModel.IsIntegrityError);
+        Assert.Equal("存在未识别的文件", viewModel.IntegrityStatus);
+        Assert.Equal("无法安全验证完整性自检", viewModel.StatusTitle);
+        Assert.True(viewModel.IsStatusError);
+    }
+
+    /// <summary>
+    /// Verifies an installed patch has no competing install or automated close-install action.
+    /// </summary>
+    [Fact]
+    public async Task Initialization_WhenPatchIsInstalled_HidesInstallActions()
+    {
+        FakeAntiRecallService core = new()
+        {
+            DiscoveredPath = @"D:\Tencent\QQNT",
+            ScanResult = CreateScan(
+                canRestore: true,
+                state: TargetPatchState.Installed),
+        };
+        MainViewModel viewModel = new(core, new FakeQqntIntegrityService(), new FakeUserInteractionService());
+
+        await viewModel.Initialization;
+
+        Assert.True(viewModel.IsPatchInstalled);
+        Assert.True(viewModel.CanRestore);
+        Assert.False(viewModel.CanInstall);
+        Assert.False(viewModel.ShowStandardInstallAction);
+        Assert.False(viewModel.ShowCloseQqAndInstall);
+        Assert.Equal("防撤回已启用", viewModel.StatusTitle);
+    }
+
+    /// <summary>
+    /// Verifies an integrity scan failure is reported in both sections and blocks the unsafe patch workflow.
+    /// </summary>
+    [Fact]
+    public async Task Initialization_WhenIntegrityScanFails_BlocksPatchUntilRiskIsKnown()
     {
         FakeAntiRecallService core = new()
         {
@@ -473,9 +824,12 @@ public sealed class MainViewModelTests
         Assert.True(viewModel.IsIntegrityError);
         Assert.False(viewModel.CanApplyIntegrity);
         Assert.False(viewModel.CanRestoreIntegrity);
-        Assert.True(viewModel.CanInstall);
-        Assert.Equal("已找到可安装版本", viewModel.StatusTitle);
-        Assert.False(viewModel.IsStatusError);
+        Assert.False(viewModel.CanInstall);
+        Assert.True(viewModel.IntegrityBlocksPatch);
+        Assert.Equal("无法安全验证完整性自检", viewModel.StatusTitle);
+        Assert.True(viewModel.IsStatusError);
+        Assert.False(viewModel.ShowStandardInstallAction);
+        Assert.False(viewModel.ShowCloseQqAndInstall);
     }
 
     /// <summary>
@@ -486,7 +840,8 @@ public sealed class MainViewModelTests
         bool canRestore = false,
         TargetPatchState state = TargetPatchState.ReadyToInstall,
         string installRoot = @"D:\Tencent\QQNT",
-        bool isQqRunning = false)
+        bool isQqRunning = false,
+        bool canLaunchQq = false)
     {
         TargetScanResult target = new(
             "9.9.33-51552",
@@ -509,7 +864,8 @@ public sealed class MainViewModelTests
                 TargetPatchState.Installed => "所有目标均已安装。",
                 TargetPatchState.LegacyInstalled => "检测到可升级的旧版补丁。",
                 _ => "目标可以安全安装。",
-            });
+            },
+            canLaunchQq);
     }
 
     /// <summary>
@@ -521,7 +877,7 @@ public sealed class MainViewModelTests
 
         public string? DiscoveredPath { get; init; }
 
-        public AntiRecallScanResult ScanResult { get; init; } = new(
+        public AntiRecallScanResult ScanResult { get; set; } = new(
             string.Empty,
             IsPlatformSupported: true,
             IsQqRunning: false,
@@ -541,7 +897,11 @@ public sealed class MainViewModelTests
 
         public int RestoreCallCount { get; private set; }
 
-        public int CloseQqInstallAndRestartCallCount { get; private set; }
+        public int CloseQqAndInstallCallCount { get; private set; }
+
+        public int CloseQqCallCount { get; private set; }
+
+        public int LaunchQqCallCount { get; private set; }
 
         public int CleanupPreviewCallCount { get; private set; }
 
@@ -562,7 +922,13 @@ public sealed class MainViewModelTests
 
         public string InstallMessage { get; init; } = "安装成功。";
 
-        public PatchOperationResult? CloseQqInstallAndRestartResult { get; init; }
+        public PatchOperationResult? InstallResult { get; init; }
+
+        public PatchOperationResult? CloseQqAndInstallResult { get; init; }
+
+        public QqCloseResult? CloseQqResult { get; init; }
+
+        public QqLaunchResult? LaunchResult { get; init; }
 
         /// <summary>
         /// Returns the configured discovery result without touching the filesystem.
@@ -598,19 +964,44 @@ public sealed class MainViewModelTests
             CancellationToken cancellationToken = default)
         {
             InstallCallCount++;
-            return Task.FromResult(new PatchOperationResult(ScanResult, InstallMessage, InstallSucceeded));
+            return Task.FromResult(InstallResult
+                ?? new PatchOperationResult(ScanResult, InstallMessage, InstallSucceeded));
         }
 
         /// <summary>
-        /// Records the automated running-QQ workflow and returns its configured result.
+        /// Records the automated close-and-install workflow and returns its configured result.
         /// </summary>
-        public Task<PatchOperationResult> CloseQqInstallAndRestartAsync(
+        public Task<PatchOperationResult> CloseQqAndInstallAsync(
             string installRoot,
             CancellationToken cancellationToken = default)
         {
-            CloseQqInstallAndRestartCallCount++;
-            return Task.FromResult(CloseQqInstallAndRestartResult
-                ?? new PatchOperationResult(ScanResult, "QQ 已重新启动。", Succeeded: true));
+            CloseQqAndInstallCallCount++;
+            return Task.FromResult(CloseQqAndInstallResult
+                ?? new PatchOperationResult(ScanResult, "QQ 已保持关闭。", Succeeded: true));
+        }
+
+        /// <summary>
+        /// Records the dedicated process-close request.
+        /// </summary>
+        public Task<QqCloseResult> CloseQqAsync(
+            string installRoot,
+            CancellationToken cancellationToken = default)
+        {
+            CloseQqCallCount++;
+            return Task.FromResult(CloseQqResult
+                ?? new QqCloseResult(ScanResult, "QQ 已完全关闭。", Succeeded: true));
+        }
+
+        /// <summary>
+        /// Records the guarded launch request.
+        /// </summary>
+        public Task<QqLaunchResult> LaunchQqAsync(
+            string installRoot,
+            CancellationToken cancellationToken = default)
+        {
+            LaunchQqCallCount++;
+            return Task.FromResult(LaunchResult
+                ?? new QqLaunchResult("QQ 已启动。", Succeeded: true));
         }
 
         /// <summary>
@@ -660,7 +1051,9 @@ public sealed class MainViewModelTests
 
         public bool ConfirmRestoreResult { get; init; } = true;
 
-        public bool ConfirmCloseQqInstallResult { get; init; } = true;
+        public bool ConfirmCloseQqAndInstallResult { get; init; } = true;
+
+        public bool ConfirmCloseQqForIntegrityResult { get; init; } = true;
 
         public bool ConfirmBackupCleanupResult { get; init; } = true;
 
@@ -668,7 +1061,9 @@ public sealed class MainViewModelTests
 
         public int RestoreConfirmationCount { get; private set; }
 
-        public int CloseQqInstallConfirmationCount { get; private set; }
+        public int CloseQqAndInstallConfirmationCount { get; private set; }
+
+        public int CloseQqForIntegrityConfirmationCount { get; private set; }
 
         public int BackupCleanupConfirmationCount { get; private set; }
 
@@ -720,13 +1115,25 @@ public sealed class MainViewModelTests
         /// <summary>
         /// Returns the configured process-close confirmation and records the prompt.
         /// </summary>
-        public Task<bool> ConfirmCloseQqInstallAndRestartAsync(
+        public Task<bool> ConfirmCloseQqAndInstallAsync(
             string installPath,
             int targetCount,
             CancellationToken cancellationToken = default)
         {
-            CloseQqInstallConfirmationCount++;
-            return Task.FromResult(ConfirmCloseQqInstallResult);
+            CloseQqAndInstallConfirmationCount++;
+            return Task.FromResult(ConfirmCloseQqAndInstallResult);
+        }
+
+        /// <summary>
+        /// Returns the configured close-for-integrity confirmation and records the prompt.
+        /// </summary>
+        public Task<bool> ConfirmCloseQqForIntegrityAsync(
+            string installPath,
+            int targetCount,
+            CancellationToken cancellationToken = default)
+        {
+            CloseQqForIntegrityConfirmationCount++;
+            return Task.FromResult(ConfirmCloseQqForIntegrityResult);
         }
 
         /// <summary>
@@ -783,7 +1190,8 @@ public sealed class MainViewModelTests
     /// </summary>
     private sealed class FakeQqntIntegrityService : IQqntIntegrityService
     {
-        public QqntIntegrityScanResult ScanResult { get; init; } = CreateIntegrityScan();
+        public QqntIntegrityScanResult ScanResult { get; init; } =
+            CreateIntegrityScan(QqntIntegrityState.Patched, canApply: false, canRestore: true);
 
         public Exception? ScanException { get; init; }
 

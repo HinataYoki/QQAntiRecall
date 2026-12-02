@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using QQAntiRecall.Core;
+using TKCode.Arc;
 
 namespace QQAntiRecall.App.ViewModels;
 
@@ -104,6 +105,18 @@ public sealed class TargetItemViewModel : ViewModelBase
     public bool IsStatusError => State is TargetPatchState.Missing or TargetPatchState.Inconsistent;
 
     /// <summary>
+    /// Gets the Arc badge tone that matches the verified patch state.
+    /// </summary>
+    public BadgeTone BadgeTone => State switch
+    {
+        TargetPatchState.Installed => TKCode.Arc.BadgeTone.Success,
+        TargetPatchState.ReadyToInstall or TargetPatchState.LegacyInstalled => TKCode.Arc.BadgeTone.Info,
+        TargetPatchState.Unsupported => TKCode.Arc.BadgeTone.Warning,
+        TargetPatchState.Missing or TargetPatchState.Inconsistent => TKCode.Arc.BadgeTone.Danger,
+        _ => TKCode.Arc.BadgeTone.Neutral,
+    };
+
+    /// <summary>
     /// Maps the core target state to concise Chinese UI text.
     /// </summary>
     /// <param name="state">Verified aggregate state to localize.</param>
@@ -134,6 +147,22 @@ public sealed class TargetItemViewModel : ViewModelBase
         return string.Join(
             " · ",
             signatures.Select(signature =>
-                $"{signature.Name}: 原始 {signature.OriginalMatchCount} / 已补丁 {signature.PatchedMatchCount}"));
+                $"{LocalizeSignatureName(signature.Name)}: 原始 {signature.OriginalMatchCount} / 已补丁 {signature.PatchedMatchCount}"));
     }
+
+    /// <summary>
+    /// Gives verified patch signatures concise Chinese names for the optional technical detail view.
+    /// </summary>
+    private static string LocalizeSignatureName(string name) => name switch
+    {
+        "Normal recall notification" => "私聊撤回通知",
+        "Normal recall notification batch" => "群聊撤回通知",
+        "Normal recall notification batch fallback" => "群聊撤回备用通知",
+        "Traceless recall" => "无痕撤回",
+        "Recall notification update" => "撤回提示更新",
+        "Legacy normal recall" => "旧版撤回",
+        "macOS normal recall notification" => "普通撤回通知",
+        "macOS traceless recall" => "无痕撤回",
+        _ => name,
+    };
 }

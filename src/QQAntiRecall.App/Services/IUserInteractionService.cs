@@ -40,13 +40,25 @@ public interface IUserInteractionService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Confirms that QQ may be closed before installation and restarted when the operation finishes.
+    /// Confirms that QQ may be closed before installation and will remain closed until the user launches it.
     /// </summary>
     /// <param name="installPath">Verified QQ installation root shown to the user.</param>
     /// <param name="targetCount">Number of version targets that may be modified.</param>
     /// <param name="cancellationToken">Cancellation requested by the application lifetime.</param>
     /// <returns><see langword="true"/> only when the user explicitly approves closing QQ.</returns>
-    Task<bool> ConfirmCloseQqInstallAndRestartAsync(
+    Task<bool> ConfirmCloseQqAndInstallAsync(
+        string installPath,
+        int targetCount,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Confirms that QQ may be closed before the QQNT.dll integrity self-check is disabled.
+    /// </summary>
+    /// <param name="installPath">Verified QQ installation root shown to the user.</param>
+    /// <param name="targetCount">Number of QQNT.dll files that may be modified.</param>
+    /// <param name="cancellationToken">Cancellation requested by the application lifetime.</param>
+    /// <returns><see langword="true"/> only when the user explicitly approves closing QQ.</returns>
+    Task<bool> ConfirmCloseQqForIntegrityAsync(
         string installPath,
         int targetCount,
         CancellationToken cancellationToken = default);
