@@ -133,8 +133,15 @@ jobs:
       - name: Restore
         run: dotnet restore ./QQAntiRecall.sln
 
-      - name: Run tests
-        run: dotnet test ./QQAntiRecall.sln --configuration Release --no-restore -warnaserror -p:ContinuousIntegrationBuild=true
+      # The desktop test project asserts Windows-only behaviour (the QQNT integrity
+      # self-check and its UI states), so it runs in the Windows job. This job keeps
+      # the macOS guarantee small: the whole solution still has to compile here, and
+      # the patch core has to pass its full suite.
+      - name: Build solution
+        run: dotnet build ./QQAntiRecall.sln --configuration Release --no-restore -warnaserror -p:ContinuousIntegrationBuild=true
+
+      - name: Run core tests
+        run: dotnet test ./tests/QQAntiRecall.Core.Tests/QQAntiRecall.Core.Tests.csproj --configuration Release --no-restore -warnaserror -p:ContinuousIntegrationBuild=true
 
   package-macos:
     name: Package macOS Intel
