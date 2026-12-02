@@ -66,10 +66,10 @@ public sealed class NativePatternScannerTests
         BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(40), 0x4000);
 
         var path = Path.Combine(Path.GetTempPath(), "qqar-slices-" + Guid.NewGuid().ToString("N"));
-        await File.WriteAllBytesAsync(path, header);
+        await File.WriteAllBytesAsync(path, header, TestContext.Current.CancellationToken);
         try
         {
-            var slices = await NativePatternScanner.ListSlicesAsync(path);
+            var slices = await NativePatternScanner.ListSlicesAsync(path, TestContext.Current.CancellationToken);
 
             Assert.Equal(2, slices.Count);
             Assert.Contains("x86_64", slices[0], StringComparison.Ordinal);

@@ -130,6 +130,7 @@ public static class MachOCodeSignature
         var pageSize = 1 << pageShift;
         var mismatched = 0;
         var buffer = new byte[pageSize];
+        Span<byte> digest = stackalloc byte[32];
         for (var slot = 0; slot < codeSlots; slot++)
         {
             var start = slot * pageSize;
@@ -140,7 +141,6 @@ public static class MachOCodeSignature
             }
 
             var page = content.Slice(start, length);
-            Span<byte> digest = stackalloc byte[32];
             SHA256.HashData(page, digest);
 
             var stored = hashOffset + (slot * hashSize);

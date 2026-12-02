@@ -17,20 +17,20 @@ public sealed class LinuxPlatformTests
         workspace.Runtime.Platform = QqPlatform.Linux;
         var targetPath = workspace.CreateLinuxInstall("3.2.35-261103");
         var service = workspace.CreateService();
-        var original = await File.ReadAllBytesAsync(targetPath);
+        var original = await File.ReadAllBytesAsync(targetPath, TestContext.Current.CancellationToken);
 
-        var scan = await service.ScanAsync(workspace.InstallRoot);
+        var scan = await service.ScanAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
         Assert.True(scan.IsPlatformSupported, scan.Summary);
         Assert.Equal(TargetPatchState.ReadyToInstall, Assert.Single(scan.Targets).State);
 
-        var installed = await service.InstallAsync(workspace.InstallRoot);
+        var installed = await service.InstallAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
         Assert.True(installed.Succeeded, installed.Message);
-        var patchedScan = await service.ScanAsync(workspace.InstallRoot);
+        var patchedScan = await service.ScanAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
         Assert.Equal(TargetPatchState.Installed, Assert.Single(patchedScan.Targets).State);
 
-        var restored = await service.RestoreAsync(workspace.InstallRoot);
+        var restored = await service.RestoreAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
         Assert.True(restored.Succeeded, restored.Message);
-        Assert.Equal(original, await File.ReadAllBytesAsync(targetPath));
+        Assert.Equal(original, await File.ReadAllBytesAsync(targetPath, TestContext.Current.CancellationToken));
     }
 
     /// <summary>
@@ -43,24 +43,24 @@ public sealed class LinuxPlatformTests
         workspace.Runtime.Platform = QqPlatform.Linux;
         var targetPath = workspace.CreateLinuxInstall("3.2.35-261103");
 
-        var content = await File.ReadAllBytesAsync(targetPath);
+        var content = await File.ReadAllBytesAsync(targetPath, TestContext.Current.CancellationToken);
         var definition = PatchCatalog.LinuxNormalRecallCallDefinitions[0];
         var match = Assert.Single(WildcardPattern.FindAll(content, definition.OriginalPattern));
         BinaryPrimitives.WriteInt32LittleEndian(
             content.AsSpan(match + definition.PatchOffset + 1, sizeof(int)),
             0);
-        await File.WriteAllBytesAsync(targetPath, content);
+        await File.WriteAllBytesAsync(targetPath, content, TestContext.Current.CancellationToken);
 
         var service = workspace.CreateService();
-        var scan = await service.ScanAsync(workspace.InstallRoot);
+        var scan = await service.ScanAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
 
         Assert.True(scan.IsPlatformSupported, scan.Summary);
         Assert.Equal(TargetPatchState.Inconsistent, Assert.Single(scan.Targets).State);
         Assert.False(scan.CanInstall);
 
-        var refused = await service.InstallAsync(workspace.InstallRoot);
+        var refused = await service.InstallAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
         Assert.False(refused.Succeeded);
-        Assert.Equal(content, await File.ReadAllBytesAsync(targetPath));
+        Assert.Equal(content, await File.ReadAllBytesAsync(targetPath, TestContext.Current.CancellationToken));
     }
 
     /// <summary>
@@ -79,22 +79,22 @@ public sealed class LinuxPlatformTests
         using var workspace = new TestWorkspace();
         workspace.Runtime.Platform = QqPlatform.Linux;
         var targetPath = workspace.CreateLinuxInstall("3.2.35-261103");
-        var original = await File.ReadAllBytesAsync(samplePath);
-        await File.WriteAllBytesAsync(targetPath, original);
+        var original = await File.ReadAllBytesAsync(samplePath, TestContext.Current.CancellationToken);
+        await File.WriteAllBytesAsync(targetPath, original, TestContext.Current.CancellationToken);
 
         var service = workspace.CreateService();
-        var scan = await service.ScanAsync(workspace.InstallRoot);
+        var scan = await service.ScanAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
         Assert.True(scan.IsPlatformSupported, scan.Summary);
         Assert.Equal(TargetPatchState.ReadyToInstall, Assert.Single(scan.Targets).State);
 
-        var installed = await service.InstallAsync(workspace.InstallRoot);
+        var installed = await service.InstallAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
         Assert.True(installed.Succeeded, installed.Message);
-        var patchedScan = await service.ScanAsync(workspace.InstallRoot);
+        var patchedScan = await service.ScanAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
         Assert.Equal(TargetPatchState.Installed, Assert.Single(patchedScan.Targets).State);
 
-        var restored = await service.RestoreAsync(workspace.InstallRoot);
+        var restored = await service.RestoreAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
         Assert.True(restored.Succeeded, restored.Message);
-        Assert.Equal(original, await File.ReadAllBytesAsync(targetPath));
+        Assert.Equal(original, await File.ReadAllBytesAsync(targetPath, TestContext.Current.CancellationToken));
     }
 }
 

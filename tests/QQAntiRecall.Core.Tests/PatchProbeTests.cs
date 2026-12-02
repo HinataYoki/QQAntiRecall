@@ -16,7 +16,7 @@ public sealed class PatchProbeTests
         var path = CreateTemporaryFile(TestBinary.CreateOriginal());
         try
         {
-            var probe = await PatchProbe.ProbeAsync(path, QqPlatform.Windows, QqArchitecture.X86_64);
+            var probe = await PatchProbe.ProbeAsync(path, QqPlatform.Windows, QqArchitecture.X86_64, cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.True(probe.PlanAvailable);
             Assert.Equal(TargetPatchState.ReadyToInstall, probe.State);
@@ -42,7 +42,7 @@ public sealed class PatchProbeTests
         var path = CreateTemporaryFile(TestBinary.CreateMacOriginal());
         try
         {
-            var probe = await PatchProbe.ProbeAsync(path, QqPlatform.MacOS, QqArchitecture.X86_64);
+            var probe = await PatchProbe.ProbeAsync(path, QqPlatform.MacOS, QqArchitecture.X86_64, cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.True(probe.PlanAvailable);
             Assert.Equal(TargetPatchState.ReadyToInstall, probe.State);
@@ -65,7 +65,7 @@ public sealed class PatchProbeTests
         var path = CreateTemporaryFile(BuildMachOHeader(cpuType: 0x01000007));
         try
         {
-            var probe = await PatchProbe.ProbeAsync(path, QqPlatform.Unsupported, QqArchitecture.X86_64);
+            var probe = await PatchProbe.ProbeAsync(path, QqPlatform.Unsupported, QqArchitecture.X86_64, cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Equal(QqPlatform.MacOS, probe.Platform);
             Assert.Equal("macos/x86_64", probe.ReferenceCatalog);
@@ -85,7 +85,7 @@ public sealed class PatchProbeTests
         var path = CreateTemporaryFile(TestBinary.CreateLinuxOriginal());
         try
         {
-            var probe = await PatchProbe.ProbeAsync(path, QqPlatform.Linux, QqArchitecture.X86_64);
+            var probe = await PatchProbe.ProbeAsync(path, QqPlatform.Linux, QqArchitecture.X86_64, cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.True(probe.PlanAvailable);
             Assert.Equal(TargetPatchState.ReadyToInstall, probe.State);
@@ -109,7 +109,7 @@ public sealed class PatchProbeTests
         var path = CreateTemporaryFile(BuildMachOHeader(cpuType: 0x0100000C));
         try
         {
-            var probe = await PatchProbe.ProbeAsync(path, QqPlatform.MacOS, QqArchitecture.Arm64);
+            var probe = await PatchProbe.ProbeAsync(path, QqPlatform.MacOS, QqArchitecture.Arm64, cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.True(probe.PlanAvailable);
             Assert.Equal("macos/arm64", probe.ReferenceCatalog);
@@ -132,7 +132,8 @@ public sealed class PatchProbeTests
         await Assert.ThrowsAsync<FileNotFoundException>(() => PatchProbe.ProbeAsync(
             Path.Combine(Path.GetTempPath(), "qqar-missing-" + Guid.NewGuid().ToString("N")),
             QqPlatform.Windows,
-            QqArchitecture.X86_64));
+            QqArchitecture.X86_64,
+            cancellationToken: TestContext.Current.CancellationToken));
     }
 
     /// <summary>

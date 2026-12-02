@@ -31,7 +31,7 @@ public sealed class RealQqCatalogTests
         using var workspace = new RealQqWorkspace();
         var service = workspace.CreateService();
         var before = HashRealTargets(installRoot);
-        var scan = await service.ScanAsync(installRoot);
+        var scan = await service.ScanAsync(installRoot, TestContext.Current.CancellationToken);
 
         Assert.True(scan.IsPlatformSupported, scan.Summary);
         Assert.NotEmpty(scan.Targets);
@@ -63,33 +63,33 @@ public sealed class RealQqCatalogTests
         using var workspace = new RealQqWorkspace();
         var copy = workspace.CopyConfiguredVersion(installRoot, version);
         var service = workspace.CreateService();
-        var originalBytes = await File.ReadAllBytesAsync(copy.TargetPath);
-        var scan = await service.ScanAsync(copy.InstallRoot);
+        var originalBytes = await File.ReadAllBytesAsync(copy.TargetPath, TestContext.Current.CancellationToken);
+        var scan = await service.ScanAsync(copy.InstallRoot, TestContext.Current.CancellationToken);
         var target = Assert.Single(scan.Targets);
 
         switch (target.State)
         {
             case TargetPatchState.ReadyToInstall:
-                var installed = await service.InstallAsync(copy.InstallRoot);
+                var installed = await service.InstallAsync(copy.InstallRoot, TestContext.Current.CancellationToken);
                 Assert.True(installed.Succeeded, installed.Message);
-                var patchedScan = await service.ScanAsync(copy.InstallRoot);
+                var patchedScan = await service.ScanAsync(copy.InstallRoot, TestContext.Current.CancellationToken);
                 Assert.Equal(TargetPatchState.Installed, Assert.Single(patchedScan.Targets).State);
 
-                var restored = await service.RestoreAsync(copy.InstallRoot);
+                var restored = await service.RestoreAsync(copy.InstallRoot, TestContext.Current.CancellationToken);
                 Assert.True(restored.Succeeded, restored.Message);
-                Assert.Equal(originalBytes, await File.ReadAllBytesAsync(copy.TargetPath));
+                Assert.Equal(originalBytes, await File.ReadAllBytesAsync(copy.TargetPath, TestContext.Current.CancellationToken));
                 break;
 
             case TargetPatchState.Installed:
-                var repeated = await service.InstallAsync(copy.InstallRoot);
+                var repeated = await service.InstallAsync(copy.InstallRoot, TestContext.Current.CancellationToken);
                 Assert.True(repeated.Succeeded, repeated.Message);
-                Assert.Equal(originalBytes, await File.ReadAllBytesAsync(copy.TargetPath));
+                Assert.Equal(originalBytes, await File.ReadAllBytesAsync(copy.TargetPath, TestContext.Current.CancellationToken));
                 break;
 
             default:
-                var refused = await service.InstallAsync(copy.InstallRoot);
+                var refused = await service.InstallAsync(copy.InstallRoot, TestContext.Current.CancellationToken);
                 Assert.False(refused.Succeeded, Describe(scan));
-                Assert.Equal(originalBytes, await File.ReadAllBytesAsync(copy.TargetPath));
+                Assert.Equal(originalBytes, await File.ReadAllBytesAsync(copy.TargetPath, TestContext.Current.CancellationToken));
                 break;
         }
     }

@@ -17,11 +17,11 @@ public sealed class PlanVerificationTests
         workspace.CreateMacInstall("7.0.3-54395");
         var service = workspace.CreateService();
 
-        var scan = await service.ScanAsync(workspace.InstallRoot);
+        var scan = await service.ScanAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
 
         Assert.False(scan.IsPlatformSupported);
         Assert.False(scan.CanInstall);
-        var install = await service.InstallAsync(workspace.InstallRoot);
+        var install = await service.InstallAsync(workspace.InstallRoot, TestContext.Current.CancellationToken);
         Assert.False(install.Succeeded);
     }
 
